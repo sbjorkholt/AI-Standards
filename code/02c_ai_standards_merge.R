@@ -1,14 +1,8 @@
 ##############################################################################
-# 02c_ai_standards_merge.R
-# Put everything we know about each standard in one file, one row per standard:
-# ai_standards_final.csv. Later steps that need the codes read this file.
+# 02c: Merge the cleaned standards with the codes, domains and fields, one row
+# per standard. Run it again whenever 02, 02a or 02b has changed.
 #
-# Run it after 02, 02a and 02b, and again whenever one of them has changed.
-# It is free and takes a few seconds.
-#
-# Claude's original codes, its reasons and the notes on corrections are not
-# included. They are in ai_standards_technical_governance.csv and
-# ai_standards_domains_fields.csv.
+# Saves ai_standards_final.csv, the file to use in the analysis
 ##############################################################################
 
 library(dplyr)

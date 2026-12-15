@@ -1,40 +1,17 @@
 ##############################################################################
-# 02b_llm_coding_domain_field.R
-# Code the AI standards by domain (what it does) and field (where it is
-# used) with Claude Opus 5.5, following
-# codebooks/codebook_standards_domains_fields.md.
-# Each standard is its own request. Answers are saved in batches of 20, one CSV
-# per batch, in data/<run_name>/ (as in
-# 02a_llm_coding_technical_governance.R).
+# 02b: Code the AI standards by domain (what it does) and field (where it is
+# used) with Claude, following codebooks/codebook_standards_domains_fields.md
 #
-# RUNNING THIS SCRIPT COSTS MONEY: about $0.40 for a sample of 60 standards,
-# about $4 for all 589.
+# COSTS MONEY (about $4) if run_name is changed or the saved answers in
+# data/domains_fields/ are missing. Otherwise running it again is free.
 #
-# HOW TO WORK WITH IT
-#   1. Test the codebook on a sample: run the whole script (in Positron:
-#      Ctrl+Shift+Enter) with n_sample <- 60. You can stop it and run it
-#      again: standards that are already coded are skipped.
-#   2. Look at the counts it prints and at the review sheet,
-#      data/<run_name>_review_60.csv. Rows with something in `check`
-#      come first.
-#   3. Adjust the codebook. The script reads the codes from the two
-#      tables there, so here you only change run_name ("domains_fields_v5", ...).
-#      Repeat from 1 until little needs changing.
-#   4. Code everything: set n_sample <- Inf and keep run_name. The sample is
-#      not paid for again.
-#   5. Read <run_name>_review_all.csv and write what should change
-#      under "Corrections" near the end of this script. Run the script again:
-#      nothing is paid for, it only makes the final list,
-#      data/ai_standards_domains_fields.csv.
+# To change a code: edit "Corrections" near the end and run the script again,
+# then run 02c.
 #
-# THE FINAL LIST keeps every step in its own column, so that the merges can be
-# undone (to undo one, delete its line in domain_groups and run again):
+# Saves ai_standards_domains_fields.csv:
 #   domain_1, domain_2              detailed domains, corrected
-#   domain_group_1, domain_group_2  the same after the merges
-#   domain_1_llm, field_1_llm, ...  what the model answered, uncorrected
-#
-# The API key is read from .Renviron (see the README). It is never printed or
-# saved by this script. Never write it here.
+#   domain_group_1, domain_group_2  after merging small domains
+#   domain_1_llm, field_1_llm, ...  Claude's original answers
 ##############################################################################
 
 library(dplyr)

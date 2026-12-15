@@ -1,28 +1,21 @@
 # Generated from 03_ai_patents_patstat_wipo.ipynb: edit the notebook, not this file.
 
 """
-AI Patent Extraction from PATSTAT using the WIPO Technology Trends Methodology
-===============================================================================
+03: Find AI patent families in PATSTAT and download them
 
-Run this notebook inside EPO's Technology Intelligence Platform (TIP),
-which provides JupyterLab access to PATSTAT Global.
+Runs on EPO's Technology Intelligence Platform (TIP), not on your own PC.
 
-Source: WIPO (2019), Technology Trends 2019: Artificial Intelligence,
-data collection method, section 7 (search strings):
+The search follows WIPO (2019), Technology Trends: Artificial Intelligence:
   https://www.wipo.int/documents/d/technology-trends/docs-en-techtrends_ai_methodology.pdf
+A family is included if it matches one of three blocks:
+  Block 1: AI-specific patent codes
+  Block 2: AI keywords
+  Block 3: broader patent codes together with an AI keyword
+Codes that have changed since 2019 are replaced by their new codes.
 
-The WIPO query is the union of three blocks, counted by patent family:
-  Block 1: AI-specific CPC codes (no keywords needed)
-  Block 2: AI-specific keywords (K1) on their own
-  Block 3: broader CPC/IPC codes AND AI-related keywords (K2)
+One application is kept per DOCDB family.
 
-Codes retired since 2019 are replaced using the official CPC and IPC
-concordances (PART 1d, 1e). One representative application is kept per
-DOCDB family, with titles, abstracts, applicants and inventor country,
-exported as a CSV for the similarity pipeline.
-
-The previous version (simplified PATENTSCOPE website list, application-level)
-is kept in archive/03_ai_patents_patstat_wipo_website_list.ipynb.
+Saves ai_families_wipo2019.csv and the six files listed at the end
 """
 
 

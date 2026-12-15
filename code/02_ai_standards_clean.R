@@ -1,7 +1,9 @@
 ##############################################################################
-# ai_standards_clean.R
-# Clean AI standards data from the ITU Landscape API
-# Filtering decisions (type, organization) are deferred — marked with TODO
+# 02: Clean the AI standards: fix names, titles and years, drop drafts and
+# bodies we do not use, and build the text to embed
+#
+# Needs ai_standards_itu_landscape.csv (step 01)
+# Saves ai_standards_cleaned.csv
 ##############################################################################
 
 library(dplyr)

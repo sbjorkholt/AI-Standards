@@ -1,55 +1,17 @@
 ##############################################################################
-# 05_ai_patents_translate.R
-# Translate non-English patent titles and abstracts to English (Azure
-# Translator) and save the main file with English text as parquet.
+# 05: Translate patent titles and abstracts that are not in English, with
+# Azure Translator
 #
-# What is translated
-#   Each title and each abstract by its OWN language (appln_title_lg,
-#   appln_abstract_lg): anything not English. Texts with no language code
-#   are left as they are.
-#   Order: texts of patents with priority year (earliest_filing_year)
-#   first_from_year or later are sent first, then the rest. A text shared by
-#   several applications counts with the earliest of their years.
+# Can be stopped and started again at any time. Every batch is saved in
+# data/translations/, and a saved text is never sent again. The files also
+# count the characters used per key and month, so do not delete them.
 #
-# Safe to stop and restart at any time
-#   All progress is on disk in data/translations/: every batch that
-#   Azure returns is saved at once as its own parquet file (written under a
-#   temporary name, then renamed, so a stop never leaves a broken file).
-#   Each file holds the ORIGINAL text next to the translation, so a text that
-#   is already translated is never sent again, whatever its appln_id; the
-#   translations carry over to new downloads of the data. Nothing is saved
-#   for a failed request. Stopping during a request loses at most that one
-#   batch (<= batch_chars characters), which is sent again next run.
+# The free limit is 2 million characters per key and month. The script stays
+# below it, as long as the keys keep their order in .Renviron.
 #
-# Keys and costs
-#   Keys come from AZURE_TRANSLATE_KEY, _KEY2, _KEY3, _KEY4 (regions from
-#   AZURE_TRANSLATE_REGION...). Every batch file records which key (by its
-#   number 1-4) sent it, how many characters and in which month, so after a
-#   restart the script knows how much of each key's monthly quota is used.
-#   A key is not used past monthly_limit_per_key characters in a calendar
-#   month (the free tier is 2 million). Keep the keys in the same order in
-#   .Renviron, or the record no longer matches the key.
-#   Speed: each key sends at most chars_per_minute characters a minute
-#   (counted over the last 60 seconds); the script uses the next key or waits
-#   when a key is at that pace. A key Azure finds too fast anyway (HTTP 429)
-#   is paused for a minute and the next key is tried.
-#   A key Azure rejects (401/403, e.g. quota used up) is skipped for the rest
-#   of the run; any other failure stops the run.
-#
-# First run
-#   Seeds the folder with the translations that worked in the November 2026
-#   run (patent_translate_patstat/*.rds, source text from
-#   ai_patents_patstat_wipo_old.csv). Its empty files from failed requests
-#   are ignored. The old folder is not changed.
-#
-# Output
-#   data/ai_patents_translated.parquet: the main file (one row per
-#   applicant, as from step 03) plus title_final, abstract_final,
-#   title_translated, abstract_translated. Written every run from whatever is
-#   translated so far; untranslated non-English text is kept in its original
-#   language and counted in the report.
-#
-# Needs the arrow package: install.packages("arrow")
+# Saves ai_patents_translated.parquet, with the English text in title_final
+# and abstract_final. Text that is not translated yet stays in its original
+# language.
 ##############################################################################
 
 library(httr2)

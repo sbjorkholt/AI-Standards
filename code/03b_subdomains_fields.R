@@ -1,15 +1,13 @@
 ##############################################################################
-# 03b_subdomains_fields.R
-# AI subdomain (what the AI does) and application field (where it is used)
-# of each patent family, from the CPC and IPC codes of the whole family
+# 03b: Find the AI subdomain (what it does) and application field (where it is
+# used) of each patent family, from its CPC and IPC codes
 #
-# Needs  ai_families_wipo2019.csv, ai_patents_family_codes.csv (step 03)
-#        ai_patents_with_country.csv (step 04, only for the check at the end)
-# Saves  ai_patents_family_subdomains.csv, one row per family:
-#   family_filing_year  earliest priority year
-#   n_subdomains        number of subdomains (0 = unassigned)
-#   sub_...             share in each subdomain; the seven columns sum to 1
-#   field_...           0/1; a family can have several fields, or none
+# Needs ai_families_wipo2019.csv and ai_patents_family_codes.csv (step 03),
+#       ai_patents_with_country.csv (step 04, only for the check at the end)
+# Saves ai_patents_family_subdomains.csv, one row per family:
+#   n_subdomains  number of subdomains (0 = unassigned)
+#   sub_...       share in each subdomain; they sum to 1
+#   field_...     0/1; a family can have several fields, or none
 ##############################################################################
 
 library(dplyr)

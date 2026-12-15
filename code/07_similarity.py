@@ -1,30 +1,19 @@
 """
-07: Cosine similarity between patent and standard embeddings (SPECTER2).
+07: Cosine similarity between each patent and the technical standards
+published at least LAG years after it was filed
 
-For each patent, computes similarity against standards published at least
-LAG years after the patent's filing year.
-
-Only technical standards are used: those with compare_with_patents = TRUE in
-data/ai_standards_final.csv (made by 02c_ai_standards_merge.R).
-
-Produces both raw and mean-centered similarity measures. Mean-centering
-removes embedding anisotropy (the "narrow cone" effect in BERT-family
-models), giving wider spread and more discriminative cross-country
-variation.
+Needs the embeddings (step 06) and ai_standards_final.csv (step 02c). Only
+standards with compare_with_patents = TRUE are used.
 
 Usage:
-  python 07_similarity.py                   # default lags 1,2,3,5
-  python 07_similarity.py --lag 2
-  python 07_similarity.py --lag 1 2 3 5     # explicit
+  python 07_similarity.py              # lags 1, 2, 3 and 5
+  python 07_similarity.py --lag 1 2    # other lags
 
-Output:
-  data/similarity/patent_similarity_lag{N}.csv
-
-Each file contains one row per patent with:
-  appln_id, year, country,
-  sim_max, sim_mean,                     (raw cosine)
-  sim_max_centered, sim_mean_centered,   (mean-centered cosine)
-  n_standards
+Saves data/similarity/patent_similarity_lag{N}.csv, one row per patent:
+  sim_max, sim_mean                     raw cosine similarity
+  sim_max_centered, sim_mean_centered   after subtracting the mean embedding,
+                                        which spreads the values out more
+  n_standards                           number of standards compared with
 """
 
 import argparse

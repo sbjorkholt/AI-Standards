@@ -1,33 +1,17 @@
 """
-06: Generate SPECTER2 embeddings for standards and patents.
+06: Make SPECTER2 embeddings of the standards and patents
 
-Input text follows SPECTER2's training format: title + [SEP] + abstract,
-where [SEP] is the tokenizer's separator token.
-  - Patents:   title_final + [SEP] + abstract_final (English where step 05
-               has translated them)
-  - Standards: title + [SEP] + summary (+ ". " + application), the same parts
-               step 02 joins into text_for_embedding, but with [SEP] after
-               the title
+The text is title + [SEP] + abstract (for standards: summary and application).
 
-Reads:
-  - data/ai_standards_cleaned.csv     (title, summary_clean, application)
-  - data/ai_patents_translated.parquet (title_final, abstract_final;
-    step 05). Stops if it is missing. The old ai_patents_translated.csv
-    (November 2026, older data) is never read.
-  - data/ai_patents_with_country.csv  (applicant_country_final; step 04)
+Needs ai_standards_cleaned.csv (step 02), ai_patents_translated.parquet
+(step 05), ai_patents_with_country.csv (step 04) and the pyarrow package.
 
-Saves (memory-mapped, resumable):
-  - data/embeddings/std_embeddings.npy
-  - data/embeddings/pat_embeddings.npy
-  - data/embeddings/standards_meta.csv  (id, year, text_quality)
-  - data/embeddings/patents_meta.csv    (appln_id, year, country)
+Saves in data/embeddings/:
+  std_embeddings.npy, pat_embeddings.npy   the embeddings
+  standards_meta.csv, patents_meta.csv     id and year, in the same row order
 
-Row order in the .npy files matches the meta CSVs exactly. A half-finished
-run is resumed from its .mmap file only if the texts are exactly the same
-(checked with a fingerprint saved next to it); otherwise the script stops
-and asks for the .mmap file to be removed.
-
-Needs pyarrow (pip install pyarrow) to read the parquet file.
+Can be stopped and started again. If the texts have changed since, it stops
+and asks you to delete the half-finished .mmap file.
 """
 
 import os

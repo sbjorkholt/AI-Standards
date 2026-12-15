@@ -1,12 +1,15 @@
 ##############################################################################
-# ai_patents_find_country.R
-# Impute missing applicant_country for AI patents from PATSTAT
-# Priority: (0) same applicant on another application in the family,
-# (1) name-based rules, (2) inventor_country of the representative
-# application, (3) most common applicant country in the family,
-# (4) most common inventor country in the family, (5) patent office.
-# Steps 0, 3 and 4 need ai_patents_family_country.csv (PART 8 of step 03)
-# and are skipped without it.
+# 04: Fill in missing applicant countries. The first source that has a country
+# is used:
+#   0. the same applicant on another application in the family
+#   1. the applicant's name
+#   2. the inventor's country
+#   3. the most common applicant country in the family
+#   4. the most common inventor country in the family
+#   5. the patent office
+#
+# Needs ai_patents_patstat_wipo.csv and ai_patents_family_country.csv (step 03)
+# Saves ai_patents_with_country.csv
 ##############################################################################
 
 library(dplyr)

@@ -1,22 +1,18 @@
 ##############################################################################
-# 02a_llm_coding_technical_governance.R
-# Code the AI standards with Claude Opus 5.5, using the codebook as the
-# instructions. Each standard is its own request, so the answers do not
-# influence each other. The answers are saved in batches of 20, one CSV per
-# batch, in data/<run_name>/ (as in 05_ai_patents_translate.R).
+# 02a: Code the AI standards as technical, governance, foundational and about
+# AI with Claude, following
+# codebooks/codebook_standards_technical_governance.md
 #
-# RUNNING THIS SCRIPT COSTS MONEY (about $3 for all 589 standards).
+# COSTS MONEY (about $3) if run_name is changed or the saved answers in
+# data/technical_governance/ are missing. Otherwise running it again is free.
 #
-# You can stop it at any time and run it again: standards that are already in
-# one of the batch files are skipped. Run the whole script, not just a part of
-# it (in Positron: Ctrl+Shift+Enter). If you stop in the middle of a batch,
-# the answers received so far are saved first. To redo a batch, delete its CSV.
+# To change a code: edit "Corrections" near the end and run the script again,
+# then run 02c.
 #
-# Afterwards, read through the output and correct what is wrong. There is no
-# separate validation. The technical code decides which standards the patents
-# are compared with, so errors there matter most. Write the corrections under
-# "Corrections" near the end of this script and run it again to make the final
-# list, data/ai_standards_technical_governance.csv. Nothing is paid for again.
+# Saves ai_standards_technical_governance.csv:
+#   technical, governance, ...  corrected codes
+#   technical_llm, ...          Claude's original answers
+#   compare_with_patents        TRUE for the standards step 07 uses
 ##############################################################################
 
 library(dplyr)

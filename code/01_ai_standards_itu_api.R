@@ -1,3 +1,12 @@
+##############################################################################
+# 01: Download the AI standards from the ITU AI Standards Landscape
+# (https://www.itu.int/itu-t/landscape, topic "AI"). No key is needed.
+#
+# Running it again replaces the data with the newest version. New standards
+# then have to be coded in 02a and 02b, which costs a little.
+#
+# Saves ai_standards_itu_landscape.csv and .rds
+##############################################################################
 
 library(httr2)
 library(jsonlite)
@@ -6,16 +15,6 @@ library(tidyr)
 library(stringr)
 library(readr)
 library(purrr)
-
-# =============================================================================
-# Download AI standards from the ITU-T Landscape API
-# =============================================================================
-#
-# Source: https://www.itu.int/itu-t/landscape
-# Topic filter "AI" (topic=tx518) — covers ITU-T, IEEE, ISO/IEC, ETSI,
-# TTA, IETF, ITU-R, U4SSC and others.
-# The API is open (no authentication required).
-# =============================================================================
 
 # Where the data is: the folder named in data_path.txt, or data/ in the project
 output_dir <- if (file.exists(here::here("data_path.txt"))) {
