@@ -1,3 +1,10 @@
+# Data
+/data
+data_path.txt
+
+# Other
+.claudeignore
+
 # History files
 .Rhistory
 .Rapp.history
@@ -20,6 +27,7 @@
 
 # RStudio files
 .Rproj.user/
+.Renviron
 
 # produced vignettes
 vignettes/*.html
