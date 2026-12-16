@@ -12,6 +12,7 @@ library(httr2)
 library(jsonlite)
 library(dplyr)
 library(tidyr)
+library(tibble)
 library(stringr)
 library(readr)
 library(purrr)
@@ -55,7 +56,7 @@ cat("Records returned:", length(raw$standards), "\n")
 standards_df <- raw$standards |>
   map_dfr(function(s) {
     tibble(
-      id            = s$id_value,
+      original_id            = s$id_value,
       standard_name = s$standard_name   %||% NA_character_,
       title         = s$standard_title  %||% NA_character_,
       summary       = s$standard_summary     %||% NA_character_,
@@ -65,7 +66,8 @@ standards_df <- raw$standards |>
       url           = s$standard_url    %||% NA_character_,
       landscape_json = s$landscape_json %||% NA_character_
     )
-  })
+  }) %>%
+  rownames_to_column(var = "id")
 
 # =============================================================================
 # PART 3: Extract group and topics from the nested landscape_json field
@@ -108,8 +110,8 @@ write_csv(standards_df, file.path(output_dir, "ai_standards_itu_landscape.csv"))
 saveRDS(standards_df, file.path(output_dir, "ai_standards_itu_landscape.rds"))
 
 cat("\nSaved", nrow(standards_df), "AI standards to:\n")
-cat("  ", file.path(output_dir, "ai_standards_itu_landscape2.csv"), "\n")
-cat("  ", file.path(output_dir, "ai_standards_itu_landscape2.rds"), "\n")
+cat("  ", file.path(output_dir, "ai_standards_itu_landscape.csv"), "\n")
+cat("  ", file.path(output_dir, "ai_standards_itu_landscape.rds"), "\n")
 
 # =============================================================================
 # PART 6: Quick summary

@@ -66,15 +66,19 @@ def load_data():
         raise SystemExit("ai_standards_final.csv not found. "
                          "Run 02c_ai_standards_merge.R first.")
     standards = pd.read_csv(STANDARDS_PATH)
-    assert standards["id"].is_unique, "Same id twice in ai_standards_final.csv"
-    if set(std_meta["id"]) != set(standards["id"]):
+    # A standard is identified by the number from ITU and the name, because two
+    # standards can have the same number
+    key = ["original_id", "standard_name"]
+    std_keys = pd.MultiIndex.from_frame(std_meta[key])
+    final_keys = pd.MultiIndex.from_frame(standards[key])
+    assert final_keys.is_unique, "Same standard twice in ai_standards_final.csv"
+    if set(std_keys) != set(final_keys):
         raise SystemExit(
             "The embedded standards are not the same as in "
             "ai_standards_final.csv. "
             "Run 06_embeddings_specter.py again on the current "
             "ai_standards_cleaned.csv.")
-    keep = std_meta["id"].isin(
-        standards.loc[standards["compare_with_patents"], "id"]).to_numpy()
+    keep = std_keys.isin(final_keys[standards["compare_with_patents"]])
     std_raw = std_raw[keep]
     std_meta = std_meta[keep].reset_index(drop=True)
     print(f"  Compared with patents: {keep.sum()} technical standards")

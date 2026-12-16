@@ -8,7 +8,7 @@ Needs ai_standards_cleaned.csv (step 02), ai_patents_translated.parquet
 
 Saves in data/embeddings/:
   std_embeddings.npy, pat_embeddings.npy   the embeddings
-  standards_meta.csv, patents_meta.csv     id and year, in the same row order
+  standards_meta.csv, patents_meta.csv     number and year, in the same row order
 
 Can be stopped and started again. If the texts have changed since, it stops
 and asks you to delete the half-finished .mmap file.
@@ -73,7 +73,7 @@ def std_body(row):
 std_texts = [join_title_text(r["title"], std_body(r)) for _, r in std.iterrows()]
 print(f"  Example: {std_texts[0][:150]}")
 
-meta_cols = ["id", "standard_name", "year", "organization"]
+meta_cols = ["original_id", "standard_name", "year", "organization"]
 if "text_quality" in std.columns:
     meta_cols.append("text_quality")
 std_meta = std[meta_cols].copy()

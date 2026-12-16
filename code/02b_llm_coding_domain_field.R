@@ -12,6 +12,11 @@
 #   domain_1, domain_2              detailed domains, corrected
 #   domain_group_1, domain_group_2  after merging small domains
 #   domain_1_llm, field_1_llm, ...  Claude's original answers
+# and, only to read, in llm_reasons_coding/:
+#   domains_fields_llm_codes_and_reasons.csv  Claude's answers and reasons,
+#                                   before the corrections
+#   domains_fields_llm_codes_to_check.csv     the same with the summaries,
+#                                   doubtful codes first
 ##############################################################################
 
 library(dplyr)
@@ -57,20 +62,31 @@ data_dir <- if (file.exists(here("data_path.txt"))) {
 }
 
 run_dir    <- file.path(data_dir, run_name)
-all_path   <- file.path(data_dir, paste0(run_name, "_all.csv"))
 final_path <- file.path(data_dir, "ai_standards_domains_fields.csv")
 dir.create(run_dir, recursive = TRUE, showWarnings = FALSE)
 
-# All answers saved so far in this run
+# What identifies a standard: the number from ITU and the name, because two
+# standards can have the same number. Not `id`, which is only the row number in
+# one download.
+key <- c("original_id", "standard_name")
+
+# All answers saved so far in this run, one per standard. Batches saved before
+# 16 December 2026 have the number from ITU in a column called `id`.
 read_done <- function() {
   files <- list.files(run_dir, pattern = "^batch_.*\\.csv$", full.names = TRUE)
-  if (length(files) == 0) return(tibble(id = numeric()))
-  bind_rows(lapply(files, read_csv, col_types = cols(
-    id = "d", tokens_in = "d", tokens_cache_write = "d",
-    tokens_cache_read = "d", tokens_out = "d", .default = "c"
-  ))) %>%
-    filter(id %in% all_standards$id) %>%
-    distinct(id, .keep_all = TRUE)
+  if (length(files) == 0) {
+    return(tibble(original_id = numeric(), standard_name = character()))
+  }
+  bind_rows(lapply(files, function(file) {
+    read_csv(file, col_types = cols(
+      tokens_in = "d", tokens_cache_write = "d",
+      tokens_cache_read = "d", tokens_out = "d", .default = "c"
+    )) %>%
+      rename(any_of(c(original_id = "id")))
+  })) %>%
+    mutate(original_id = as.numeric(original_id)) %>%
+    semi_join(all_standards, by = key) %>%
+    distinct(across(all_of(key)), .keep_all = TRUE)
 }
 
 # --- Standards to code ------------------------------------------------------
@@ -78,9 +94,9 @@ read_done <- function() {
 # summary, application
 all_standards <- read_csv(file.path(data_dir, "ai_standards_cleaned.csv"),
                           show_col_types = FALSE) %>%
-  arrange(id) %>%
+  arrange(original_id) %>%
   transmute(
-    id, standard_name, title,
+    original_id, standard_name, title,
     summary = case_when(
       text_quality == "full"         ~ paste(summary_clean, application),
       text_quality == "summary_only" ~ summary_clean,
@@ -96,8 +112,15 @@ standards <- all_standards %>%
   slice_sample(prop = 1) %>%
   head(min(n_sample, nrow(all_standards)))
 is_full <- nrow(standards) == nrow(all_standards)
-review_path <- file.path(data_dir, paste0(
-  run_name, "_review_", if (is_full) "all" else nrow(standards), ".csv"
+
+# Files that are only to read: Claude's codes and reasons, before the corrections
+reasons_dir <- file.path(data_dir, "llm_reasons_coding")
+dir.create(reasons_dir, showWarnings = FALSE)
+reasons_path <- file.path(reasons_dir,
+                          paste0(run_name, "_llm_codes_and_reasons.csv"))
+check_path <- file.path(reasons_dir, paste0(
+  run_name, "_llm_codes_to_check",
+  if (!is_full) paste0("_sample", nrow(standards)), ".csv"
 ))
 
 # --- Codebook ---------------------------------------------------------------
@@ -220,7 +243,7 @@ code_standard <- function(d) {
 
   count <- function(x) if (is.null(x)) 0 else x
   bind_cols(
-    d %>% select(id, standard_name, title),
+    d %>% select(original_id, standard_name, title),
     as_tibble(a[c("domain_1", "domain_2", "domain_basis", "field_1",
                   "field_2", "topic", "reason")]),
     tibble(
@@ -235,7 +258,7 @@ code_standard <- function(d) {
 }
 
 # --- Run --------------------------------------------------------------------
-todo <- standards %>% filter(!id %in% read_done()$id)
+todo <- standards %>% anti_join(read_done(), by = key)
 cat(sprintf("%s: %d standards, %d already coded, %d to go\n", run_name,
             nrow(standards), nrow(standards) - nrow(todo), nrow(todo)))
 
@@ -250,7 +273,7 @@ failed_in_a_row <- 0
 code_batch <- function(batch, nr) {
   # Check the saved files again here, so that nothing is paid for twice even
   # if only this part of the script is rerun and `todo` is out of date
-  batch <- batch %>% filter(!id %in% read_done()$id)
+  batch <- batch %>% anti_join(read_done(), by = key)
   if (nrow(batch) == 0) {
     cat("Already coded, skipped\n")
     return(invisible())
@@ -304,7 +327,9 @@ for (nr in seq_len(n_batches)) {
 
 # --- Results ----------------------------------------------------------------
 all_coded <- read_done()
-coded <- all_coded %>% filter(id %in% standards$id) %>% arrange(id)
+coded <- all_coded %>%
+  semi_join(standards, by = key) %>%
+  arrange(original_id)
 
 # Number of standards per group: as the most important code, and in total.
 # Groups on the list that were never used are shown with 0.
@@ -328,8 +353,8 @@ if (nrow(coded) < nrow(standards)) {
       "standards left. Run the script again to continue.\n")
 } else {
   if (is_full) {
-    write_excel_csv(coded, all_path)
-    cat("All standards coded. Saved", basename(all_path), "\n")
+    write_excel_csv(coded, reasons_path)
+    cat("All standards coded. Saved", basename(reasons_path), "\n")
   } else {
     cat("Sample of", nrow(standards), "coded\n")
   }
@@ -341,13 +366,16 @@ if (nrow(coded) < nrow(standards)) {
   cat("\nFields (a standard can have two)\n")
   print(as.data.frame(field_counts), row.names = FALSE)
 
-  # Review sheet: what to read closely comes first. Small groups only mean
-  # something when all standards are coded.
+  cat("\nDomains marked as inferred:", sum(coded$domain_basis == "inferred"),
+      "of", nrow(coded), "\n")
+
+  # Sheet for checking: what to read closely comes first. Small groups only
+  # mean something when all standards are coded.
   limit <- if (is_full) small_group else 0
   small_domains <- domain_counts$group[domain_counts$total < limit]
   small_fields  <- field_counts$group[field_counts$total < limit]
-  review <- coded %>%
-    left_join(standards %>% select(id, summary), by = "id") %>%
+  to_check <- coded %>%
+    left_join(standards %>% select(all_of(key), summary), by = key) %>%
     mutate(
       unsure = str_detect(reason, regex("^\\W*unsure", ignore_case = TRUE)),
       other  = domain_1 == "other" | domain_2 == "other" |
@@ -366,19 +394,17 @@ if (nrow(coded) < nrow(standards)) {
         if_else(combined, "combined;", "")
       ))
     ) %>%
-    arrange(check == "", domain_1, field_1, id) %>%
-    select(check, id, standard_name, title, summary, topic,
+    arrange(check == "", domain_1, field_1, original_id) %>%
+    select(check, original_id, standard_name, title, summary, topic,
            domain_1, domain_2, domain_basis, field_1, field_2, reason)
-  cat("\nDomains marked as inferred:", sum(review$domain_basis == "inferred"),
-      "of", nrow(review), "\n")
-  cat("Marked in `check`:", sum(review$check != ""), "of", nrow(review), "\n")
+  cat("Marked in `check`:", sum(to_check$check != ""), "of", nrow(to_check), "\n")
 
   # Never overwrite a sheet that may have corrections in it
-  if (file.exists(review_path)) {
-    cat(basename(review_path), "already exists, left as it is\n")
+  if (file.exists(check_path)) {
+    cat(basename(check_path), "already exists, left as it is\n")
   } else {
-    write_excel_csv(review, review_path)
-    cat("Saved", basename(review_path), "\n")
+    write_excel_csv(to_check, check_path)
+    cat("Saved", basename(check_path), "\n")
   }
 }
 
@@ -388,7 +414,7 @@ corrections_run <- "domains_fields"
 
 # One row per standard, with all four codes as they should be
 fixes <- tribble(
-  ~id, ~standard_name,
+  ~original_id, ~standard_name,
   ~domain_suggested, ~domain_2_suggested, ~field_suggested, ~field_2_suggested,
   ~why,
   12168, "ISO/IEC 25059:2023",
@@ -477,17 +503,19 @@ fixes <- tribble(
 # --- Final list: correct and merge ------------------------------------------
 # Only when all standards are coded
 if (is_full && nrow(coded) == nrow(standards) && run_name == corrections_run) {
-  stopifnot(!anyDuplicated(fixes$id), all(fixes$id %in% coded$id),
+  stopifnot(!anyDuplicated(fixes[key]),
+            nrow(anti_join(fixes, coded, by = key)) == 0,
             all(names(domain_groups) %in% domains))
   to_group <- function(x) coalesce(unname(domain_groups[x]), x)
 
   final <- coded %>%
-    select(id, standard_name, title, topic, domain_basis,
+    select(original_id, standard_name, title, topic, domain_basis,
            domain_1_llm = domain_1, domain_2_llm = domain_2,
            field_1_llm = field_1, field_2_llm = field_2) %>%
-    left_join(fixes %>% select(id, domain_suggested, domain_2_suggested,
+    left_join(fixes %>% select(all_of(key),
+                               domain_suggested, domain_2_suggested,
                                field_suggested, field_2_suggested,
-                               correction = why), by = "id") %>%
+                               correction = why), by = key) %>%
     mutate(
       domain_1 = coalesce(domain_suggested, domain_1_llm),
       domain_2 = coalesce(domain_2_suggested, domain_2_llm),
@@ -499,7 +527,8 @@ if (is_full && nrow(coded) == nrow(standards) && run_name == corrections_run) {
       domain_group_2 = if_else(domain_group_2 == domain_group_1, "none",
                                domain_group_2)
     ) %>%
-    select(id, standard_name, title, topic, domain_group_1, domain_group_2,
+    select(original_id, standard_name, title, topic,
+           domain_group_1, domain_group_2,
            domain_1, domain_2, field_1, field_2, domain_basis, correction,
            domain_1_llm, domain_2_llm, field_1_llm, field_2_llm)
   stopifnot(all(c(final$domain_1, final$domain_2) %in% c("none", domains)),

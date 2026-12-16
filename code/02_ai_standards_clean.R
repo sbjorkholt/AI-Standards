@@ -176,8 +176,10 @@ standards %>% count(organization, sort = TRUE) %>% print()
 # (looked up 14 December 2026). ISO/IEC 24970, 42105, TR 18988 and
 # TS 22443 were still "under publication" (stage 60.00) on that date, so
 # they have no year and are dropped. Add them here once published.
+# original_id is the number from ITU. It is used here and in the later scripts,
+# because `id` is only the row number in one download.
 year_manual <- tribble(
-  ~id,   ~year_manual,
+  ~original_id, ~year_manual,
   12486, 2025L,  # ETSI EN 304 223 V2.1.1  (12 Dec 2025)
   12489, 2025L,  # ETSI GR PDL 032 V1.1.1  (22 Apr 2025)
   12482, 2026L,  # ETSI GR ZSM 020 V1.1.1  (28 Jan 2026)
@@ -229,12 +231,13 @@ standards <- standards %>%
       str_match(standard_name, ":(\\d{4})")[, 2]
     ))
   ) %>%
-  left_join(year_manual, by = "id") %>%
+  left_join(year_manual, by = "original_id") %>%
   mutate(year = coalesce(year_from_name, year_manual)) %>%
   select(-year_from_name, -year_manual)
 
 cat("\nYear extracted:", sum(!is.na(standards$year)), "/", nrow(standards),
-    "(", sum(standards$id %in% year_manual$id), "hand-coded )\n")
+    "(", sum(standards$original_id %in% year_manual$original_id),
+    "hand-coded )\n")
 cat("Missing year by status:\n")
 standards %>% filter(is.na(year)) %>% count(status_clean, sort = TRUE) %>% print()
 
@@ -252,7 +255,7 @@ standards <- standards %>%
                   "Technical specification")                ~ "normative",
       # IEEE 2842-2021 and 2986-2023: type "Other", but both are IEEE
       # Recommended Practices, which are otherwise listed as standards
-      id %in% c(10563, 10624)                               ~ "normative",
+      original_id %in% c(10563, 10624)                      ~ "normative",
       type %in% c("Technical report", "Supplement",
                   "Other publication", "Guide",
                   "Technical paper")                        ~ "informative",
@@ -283,7 +286,7 @@ cat("After excluding drafts and obsolete drafts:", nrow(standards), "\n")
 cat("\nPublished standards without a year (dropped):\n")
 standards %>%
   filter(is.na(year)) %>%
-  select(id, standard_name, status_clean, organization) %>%
+  select(original_id, standard_name, status_clean, organization) %>%
   print(n = Inf)
 
 standards <- standards %>%
@@ -323,7 +326,7 @@ standards %>% count(text_quality, sort = TRUE) %>% print()
 
 # --- Save cleaned version ---
 out <- standards %>%
-  select(id, standard_name, year, title, summary_clean, application,
+  select(id, original_id, standard_name, year, title, summary_clean, application,
          status_clean, type, doc_class, url, group_clean, organization, topics,
          text_for_embedding, text_quality)
 

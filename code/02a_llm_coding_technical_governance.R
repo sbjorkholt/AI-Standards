@@ -13,6 +13,9 @@
 #   technical, governance, ...  corrected codes
 #   technical_llm, ...          Claude's original answers
 #   compare_with_patents        TRUE for the standards step 07 uses
+# and, only to read, in llm_reasons_coding/:
+#   technical_governance_llm_codes_and_reasons.csv  Claude's answers and
+#                               reasons, before the corrections
 ##############################################################################
 
 library(dplyr)
@@ -46,16 +49,27 @@ data_dir <- if (file.exists(here("data_path.txt"))) {
 run_dir <- file.path(data_dir, run_name)
 dir.create(run_dir, recursive = TRUE, showWarnings = FALSE)
 
-# All answers saved so far in this run
+# What identifies a standard: the number from ITU and the name, because two
+# standards can have the same number. Not `id`, which is only the row number in
+# one download.
+key <- c("original_id", "standard_name")
+
+# All answers saved so far in this run, one per standard. Batches saved before
+# 16 December 2026 have the number from ITU in a column called `id`.
 read_done <- function() {
   files <- list.files(run_dir, pattern = "^batch_.*\\.csv$", full.names = TRUE)
-  if (length(files) == 0) return(tibble(id = numeric()))
-  bind_rows(lapply(files, read_csv, col_types = cols(
-    standard_name = "c", title = "c", reason = "c", model = "c",
-    coded_at = "c", .default = "d"
-  ))) %>%
-    filter(id %in% standards$id) %>%
-    distinct(id, .keep_all = TRUE)
+  if (length(files) == 0) {
+    return(tibble(original_id = numeric(), standard_name = character()))
+  }
+  bind_rows(lapply(files, function(file) {
+    read_csv(file, col_types = cols(
+      standard_name = "c", title = "c", reason = "c", model = "c",
+      coded_at = "c", .default = "d"
+    )) %>%
+      rename(any_of(c(original_id = "id")))
+  })) %>%
+    semi_join(standards, by = key) %>%
+    distinct(across(all_of(key)), .keep_all = TRUE)
 }
 
 # --- Standards to code ------------------------------------------------------
@@ -63,9 +77,9 @@ read_done <- function() {
 # from the summary, application
 standards <- read_csv(file.path(data_dir, "ai_standards_cleaned.csv"),
                       show_col_types = FALSE) %>%
-  arrange(id) %>%
+  arrange(original_id) %>%
   transmute(
-    id, standard_name, title,
+    original_id, standard_name, title,
     summary = case_when(
       text_quality == "full"         ~ paste(summary_clean, application),
       text_quality == "summary_only" ~ summary_clean,
@@ -163,7 +177,7 @@ code_standard <- function(d) {
 
   count <- function(x) if (is.null(x)) 0 else x
   bind_cols(
-    d %>% select(id, standard_name, title),
+    d %>% select(original_id, standard_name, title),
     as_tibble(a[c(codes, "reason")]),
     tibble(
       model              = m$model,
@@ -177,7 +191,7 @@ code_standard <- function(d) {
 }
 
 # --- Run --------------------------------------------------------------------
-todo <- standards %>% filter(!id %in% read_done()$id)
+todo <- standards %>% anti_join(read_done(), by = key)
 cat(sprintf("%s: %d standards, %d already coded, %d to go\n", run_name,
             nrow(standards), nrow(standards) - nrow(todo), nrow(todo)))
 
@@ -192,7 +206,7 @@ failed_in_a_row <- 0
 code_batch <- function(batch, nr) {
   # Check the saved files again here, so that nothing is paid for twice even
   # if only this part of the script is rerun and `todo` is out of date
-  batch <- batch %>% filter(!id %in% read_done()$id)
+  batch <- batch %>% anti_join(read_done(), by = key)
   if (nrow(batch) == 0) {
     cat("Already coded, skipped\n")
     return(invisible())
@@ -245,7 +259,7 @@ for (nr in seq_len(n_batches)) {
 }
 
 # --- Put the batches together -----------------------------------------------
-coded <- read_done() %>% arrange(id)
+coded <- read_done() %>% arrange(original_id)
 
 if (nrow(coded) > 0) {
   cat(sprintf("\nCost of this run so far: about $%.2f\n",
@@ -255,9 +269,13 @@ if (nrow(coded) > 0) {
                     coded$tokens_out * price_out) / 1e6))
 
   if (nrow(coded) == nrow(standards)) {
-    all_path <- file.path(data_dir, paste0(run_name, "_all.csv"))
-    write_excel_csv(coded, all_path)
-    cat("All standards coded. Saved", basename(all_path), "\n")
+    # Only to read: Claude's codes and reasons, before the corrections
+    reasons_dir <- file.path(data_dir, "llm_reasons_coding")
+    dir.create(reasons_dir, showWarnings = FALSE)
+    reasons_path <- file.path(reasons_dir,
+                              paste0(run_name, "_llm_codes_and_reasons.csv"))
+    write_excel_csv(coded, reasons_path)
+    cat("All standards coded. Saved", basename(reasons_path), "\n")
   } else {
     cat(nrow(standards) - nrow(coded),
         "standards left. Run the script again to continue.\n")
@@ -270,7 +288,7 @@ corrections_run <- "technical_governance"
 
 # One row per code to change (accepted 15 December 2026)
 corrections <- tribble(
-  ~id, ~standard_name, ~code, ~suggested, ~why,
+  ~original_id, ~standard_name, ~code, ~suggested, ~why,
   12119, "ISO/IEC 5259-1:2024", "technical", 0,
     "Overview and terminology part of a series; the text says it is the foundation for conceptual understanding. No system, method or test is described.",
   12053, "ITU-T FG-AI4H TG-Dental Output 1 (08/2021)", "technical", 0,
@@ -341,27 +359,30 @@ later_versions <- c(
 final_path <- file.path(data_dir, "ai_standards_technical_governance.csv")
 
 if (nrow(coded) == nrow(standards) && run_name == corrections_run) {
-  stopifnot(all(c(corrections$id, left_out, later_versions) %in% coded$id),
+  stopifnot(nrow(anti_join(corrections, coded, by = key)) == 0,
+            all(c(left_out, later_versions) %in% coded$original_id),
             all(corrections$code %in% codes),
             all(corrections$suggested %in% c(0, 1)),
-            !anyDuplicated(corrections[c("id", "code")]))
+            !anyDuplicated(corrections[c(key, "code")]))
 
-  final <- coded %>% select(id, standard_name, title, all_of(codes))
+  final <- coded %>% select(original_id, standard_name, title, all_of(codes))
   for (i in seq_len(nrow(corrections))) {
-    final[final$id == corrections$id[i], corrections$code[i]] <-
-      corrections$suggested[i]
+    row <- final$original_id == corrections$original_id[i] &
+      final$standard_name == corrections$standard_name[i]
+    final[row, corrections$code[i]] <- corrections$suggested[i]
   }
 
   why <- corrections %>%
-    group_by(id) %>%
-    summarise(correction = paste0(code, ": ", why, collapse = " "))
+    group_by(across(all_of(key))) %>%
+    summarise(correction = paste0(code, ": ", why, collapse = " "),
+              .groups = "drop")
   final <- final %>%
     mutate(compare_with_patents = technical == 1 &
-             !id %in% c(left_out, later_versions)) %>%
-    left_join(why, by = "id") %>%
+             !original_id %in% c(left_out, later_versions)) %>%
+    left_join(why, by = key) %>%
     left_join(coded %>%
-                select(id, all_of(codes), reason_llm = reason) %>%
-                rename_with(~ paste0(.x, "_llm"), all_of(codes)), by = "id")
+                select(all_of(key), all_of(codes), reason_llm = reason) %>%
+                rename_with(~ paste0(.x, "_llm"), all_of(codes)), by = key)
   # Rule 3 of the codebook: at least one 1
   stopifnot(nrow(final) == nrow(coded),
             all(final$technical + final$governance + final$foundational >= 1))
