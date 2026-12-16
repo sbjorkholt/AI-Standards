@@ -53,7 +53,7 @@ check_standards(domains, "ai_standards_domains_fields.csv",
 
 # --- Merge ------------------------------------------------------------------
 # technical, governance, ...      1 = yes, 0 = no (corrected)
-# compare_with_patents            TRUE for the standards step 07 uses
+# compare_with_patents            TRUE for the standards step 05 uses
 # domain_group_1, domain_group_2  domains after small ones are merged
 # domain_1, domain_2              detailed domains
 # field_1, field_2                where it is used

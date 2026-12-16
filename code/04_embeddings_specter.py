@@ -1,14 +1,14 @@
 """
-06: Make SPECTER2 embeddings of the standards and patents
+04: Make SPECTER2 embeddings of the standards and patents
 
 The text is title + [SEP] + abstract (for standards: summary and application).
 
 Needs ai_standards_cleaned.csv (step 02), ai_patents_translated.parquet
-(step 05), ai_patents_with_country.csv (step 04) and the pyarrow package.
+(step 03c) and the pyarrow package. Countries are added at step 06.
 
 Saves in data/embeddings/:
   std_embeddings.npy, pat_embeddings.npy   the embeddings
-  standards_meta.csv, patents_meta.csv     number and year, in the same row order
+  standards_meta.csv, patents_meta.csv     numbers and year, in the same row order
 
 Can be stopped and started again. If the texts have changed since, it stops
 and asks you to delete the half-finished .mmap file.
@@ -86,13 +86,13 @@ print("\nLoading patents...")
 YEAR_COLS = ["family_filing_year", "appln_filing_year", "earliest_filing_year"]
 pat_file = os.path.join(DATA_DIR, "ai_patents_translated.parquet")
 if not os.path.exists(pat_file):
-    raise SystemExit(f"{pat_file} not found: run step 05 first.")
+    raise SystemExit(f"{pat_file} not found: run step 03c first.")
 import pyarrow.parquet as pq
 available = pq.read_schema(pat_file).names
-missing = [c for c in ["appln_id", "title_final", "abstract_final"] if c not in available]
+missing = [c for c in ["appln_id", "docdb_family_id", "title_final", "abstract_final"] if c not in available]
 if missing:
-    raise SystemExit(f"{pat_file} lacks {missing}: run step 05 again.")
-wanted = ["appln_id", "title_final", "abstract_final",
+    raise SystemExit(f"{pat_file} lacks {missing}: run step 03c again.")
+wanted = ["appln_id", "docdb_family_id", "title_final", "abstract_final",
           "appln_title_lg", "appln_abstract_lg",
           "title_translated", "abstract_translated"] + YEAR_COLS
 pat = pd.read_parquet(pat_file, columns=[c for c in wanted if c in available])
@@ -106,25 +106,11 @@ pat = (pat.drop_duplicates(subset=["appln_id"])
          .reset_index(drop=True))
 print(f"  {len(pat)} unique patents after dedup")
 
-# Join imputed country from country file (script 04 output)
-country_file = os.path.join(DATA_DIR, "ai_patents_with_country.csv")
-if os.path.exists(country_file):
-    country_df = pd.read_csv(country_file,
-                             usecols=["appln_id", "applicant_country_final"])
-    country_df = country_df.drop_duplicates("appln_id")
-    pat = pat.merge(country_df, on="appln_id", how="left")
-    print(f"  Country coverage: {pat['applicant_country_final'].notna().sum()}"
-          f" / {len(pat)}")
-    country_col = "applicant_country_final"
-else:
-    print("  Country file not found, using raw applicant_country")
-    country_col = "applicant_country"
-
 # Drop patents with no abstract (as before: a title alone is too thin)
 pat = pat[pat[abs_col].notna() & (pat[abs_col] != "")].reset_index(drop=True)
 print(f"  {len(pat)} patents with abstracts")
 
-# Report text still in another language (not yet translated by step 05)
+# Report text still in another language (not yet translated by step 03c)
 for field, lg_col, done_col in [("titles", "appln_title_lg", "title_translated"),
                                 ("abstracts", "appln_abstract_lg", "abstract_translated")]:
     if lg_col in pat.columns:
@@ -145,9 +131,8 @@ year_col = next((c for c in ["family_filing_year", "appln_filing_year",
                 None)
 print(f"  Year column: {year_col}")
 
-pat_meta = pat[["appln_id"]].copy()
+pat_meta = pat[["appln_id", "docdb_family_id"]].copy()
 pat_meta["year"] = pat[year_col].values if year_col in pat.columns else None
-pat_meta["country"] = pat[country_col].values if country_col in pat.columns else None
 pat_meta.to_csv(os.path.join(EMB_DIR, "patents_meta.csv"), index=False)
 
 del std, pat
@@ -269,4 +254,4 @@ encode_to_disk(pat_texts, os.path.join(EMB_DIR, "pat_embeddings.npy"))
 del pat_texts
 gc.collect()
 
-print("\nDone! Now run 07_similarity.py.")
+print("\nDone! Now run 05_similarity.py.")

@@ -1,6 +1,7 @@
 ##############################################################################
-# 04: Fill in missing applicant countries. The first source that has a country
-# is used:
+# 03a: Fill in missing applicant countries, and share each patent family between
+# countries and actors (firms and public research). For the countries, the first
+# source that has one is used:
 #   0. the same applicant on another application in the family
 #   1. the applicant's name
 #   2. the inventor's country
@@ -10,6 +11,8 @@
 #
 # Needs ai_patents_patstat_wipo.csv and ai_patents_family_country.csv (step 03)
 # Saves ai_patents_with_country.csv
+#       ai_patents_country_actor.csv   one row per family, country and actor
+#       ai_countries_actors.csv        families per country, and how many are lost
 ##############################################################################
 
 library(dplyr)
@@ -279,3 +282,233 @@ out <- patents %>%
 write_csv(out, file.path(data_dir, "ai_patents_with_country.csv"))
 cat("\nSaved ai_patents_with_country.csv\n")
 cat("Columns added: imputed_country, imputation_method, applicant_country_final\n")
+
+# =========================================================================
+# COUNTRY AND ACTOR SHARES
+# Companies are firms. Universities, hospitals and GOV NON-PROFIT are public
+# research. An applicant that is both counts half to each. If PATSTAT has no
+# type, it is taken from:
+#   1. the same name in the same country on other patents
+#   2. words in the name, such as Ltd or University
+#   3. a short list coded by hand
+# Individuals, and applicants still without a type, are left out. The other
+# applicants count equally, so the shares sum to 1 per family.
+# =========================================================================
+
+# The words, by language and the same for all countries. Each was tested on names
+# with a known type in PATSTAT, and kept if at least 90% were right. Words with
+# fewer than 10 known names are kept if the meaning is clear.
+whole_word <- function(...) paste0("\\b(", paste(c(...), collapse = "|"), ")\\b")
+last_word  <- function(...) paste0("\\b(", paste(c(...), collapse = "|"), ")$")
+
+# Checked first: legal forms. Those in last_word() only count at the end of the
+# name, since they can also be part of a person's name
+firm_words <- paste(sep = "|",
+  whole_word(
+    # English
+    "CO", "COMPANY", "COMPANIES", "COLTD", "LTD", "LIMITED", "UNLIMITED", "INC",
+    "INCORPORATED", "CORP", "LLC", "L L C", "LLP", "PLC", "PBC", "PTY", "PTE",
+    "PVT", "PRIVATE", "HOLDINGS?", "BANK", "JOINT STOCK", "DMCC", "FZ", "FZE", "FZCO",
+    # German
+    "GMBH", "MBH", "AG", "KG", "KGAA", "OHG", "GBR", "UG", "\\p{L}*GESELLSCHAFT",
+    "HAFTUNGSBESCHR(AE|Ä)NKT",
+    # French
+    "SARL", "SA", "SAS", "SASU", "EURL", "SOC", "SOCI[EÉ]T[EÉ]", "CIE", "ETABLISSEMENTS",
+    # Spanish and Portuguese
+    "LTDA", "LDA", "SLU", "SLL", "EIRELI", "SAPI", "SOCIEDADE?",
+    # Italian
+    "SRL", "SRLS", "S R L", "SPA", "SAGL", "SOCIET[AÀ]",
+    # Dutch
+    "BV", "B V", "NV", "BVBA", "CVBA", "VOF", "SPRL",
+    # Nordic and Baltic
+    "AB", "AKTIEBOLAG", "OY", "OSAKEYHTI\\p{L}*", "IVS", "O(UE|Ü)", "SIA", "UAB",
+    # Polish, Czech and Slovak
+    "SP(O|Ó)(L|Ł)KA", "Z O O", "S R O", "SRO",
+    # Russian
+    "OBSHCHESTVO", "OBSCHESTVO", "OOO", "AKTSIONERNOE", "KORPORATSIYA",
+    # Hungarian, Bulgarian and Greek
+    "KFT", "ZRT", "NYRT", "OOD", "EOOD", "ETAIRE?IA", "EPE", "ANONYMI",
+    # Turkish
+    "[SŞ]IRKET[Iİ]", "ANONIM",
+    # Asian
+    "BHD", "BERHAD", "TBK", "KAISHA"
+  ),
+  last_word(
+    "LP", "L P", "P C", "EG", "SCA", "SNC", "S A", "S A S", "S P A", "SL", "S L",
+    "SAU", "CV", "C V", "N V", "OYJ", "AS", "ASA", "APS", "A S", "KK"
+  ),
+  "株式会社|公司|주식회사|㈜"
+)
+
+# Checked second
+public_words <- paste(sep = "|",
+  whole_word(
+    # English
+    "UNIV", "UNIVERSIT\\p{L}*", "COLLEGE", "SCHOOL", "POLYTECHNIC", "INST",
+    "INSTITUTES?", "ACAD", "ACADEMY", "SCIENCES", "IND ACAD COOP", "UESTC",
+    "HOSPITAL", "CLINIC", "NHS", "CENTER", "CENTRE", "FOUND", "FOUNDATION", "TRUST",
+    "TRUSTEES", "REGENTS", "COUNCIL", "MUSEUM", "OBSERVATORY", "MINISTRY", "AGENCY",
+    "DEPARTMENT", "ADMINISTRATION", "ARMY", "NAVY", "MILITARY",
+    # German
+    "\\p{L}*HOCHSCHULE", "INSTITUT", "AKADEMIE", "FORSCHUNG", "FORSCHUNGSZENTRUM",
+    "FRAUNHOFER", "STIFTUNG", "OEFFENTLICHEN RECHTS",
+    # French
+    "[EÉ]COLE", "ACAD[EÉ]MIE", "H[OÔ]PITA(L|UX)", "CNRS", "INRIA", "COMMISSARIAT",
+    # Spanish, Portuguese and Italian
+    "UNIVERSIDAD\\p{L}*", "INSTITUTO", "ISTITUTO", "CENTRO", "ESCUELA", "SCUOLA",
+    "POLITECNIC[OA]", "FUNDACI[OÓ]N?", "FUNDA[CÇ][AÃ]O", "FONDAZIONE", "FOND",
+    "CONSEJO", "CONSIGLIO", "OSPEDALE", "LABORATORIO", "INVESTIG\\p{L}*", "PESQUISA",
+    "SERVICO NAC",
+    # Dutch and Nordic
+    "HOGESCHOOL", "STICHTING", "ZIEKENHUIS", "H(OE|Ö|O)GSKOL\\p{L}*", "YLIOPISTO",
+    "STIFTELSEN", "SYGEHUS", "SYKEHUS", "TUTKIMUS\\p{L}*",
+    # Polish, Czech and Slovak
+    "UNIWERSYTET", "POLITECHNIKA", "AKADEMIA", "INSTYTUT", "UNIVERZITA", "VYSOKE",
+    # Russian and Ukrainian
+    "UCHREZHDENIE", "GOSUDARSTVENNOE", "OBRAZOVATELNOE", "AKADEMI\\p{L}*", "NAUKI",
+    "UNIVERSYTET",
+    # Hungarian, Romanian and Greek
+    "EGYETEM", "INT[EÉ]ZET", "INSTITUTUL", "POLITEHNICA", "PANEPISTIMIO", "IDRYMA",
+    # Turkish
+    "(UE|Ü|U)NIVERSITES[Iİ]", "REKT(OE|Ö)R\\p{L}*", "ENSTIT\\p{L}*", "ARASTIRMA",
+    # Asian
+    "DAIGAKU"
+  ),
+  "大学|学院|学校法人|研究院|医院|대학교|산학협력단|연구원"
+)
+
+# Checked last: business words that a university or agency can also have in its name
+business_words <- whole_word(
+  "CORPORATION", "GROUP", "ENTERPRISES?", "INDUSTRIES", "FACTORY", "VENTURES",
+  "PARTNERS", "LABS", "TECHNOLOGIES", "SOLUTIONS", "SYSTEMS", "SOFTWARE",
+  "CONSULTING", "ROBOTICS", "TICARET", "SANAYI"
+)
+
+# Coded by hand: organisations that still have no type and at least 20 patents in
+# 2015-2022, in any country. UNIVERSITY = public research
+types_by_hand <- tribble(
+  ~country, ~words, ~hand_type,
+  "CN", "ZHEJIANG LAB", "UNIVERSITY",
+  "CN", "PENG CHENG LAB", "UNIVERSITY",
+  "CN", "LABORATORY IN JIANJIANG RIVER", "UNIVERSITY",
+  "CN", "JI HUA LABORATORY", "UNIVERSITY",
+  "CN", "PURPLE MOUNTAIN LABORATORIES FOR NETWORK COMMUNICATION SECURITY", "UNIVERSITY",
+  "CN", "SEASON HUA LABORATORY", "UNIVERSITY",
+  "CN", "GUANGDONG PROVINCIAL LABORATORY OF SOUTHERN MARINE SCIENCE AND ENG GUANGZHOU", "UNIVERSITY",
+  "CN", "SOUTHERN MARINE SCIENCE AND ENG GUANGDONG LABORATORY GUANGZHOU", "UNIVERSITY",
+  "CN", "GUANGZHOU MARINE GEOLOGICAL SURVEY", "UNIVERSITY",
+  "CN", "ZOOMLION HEAVY IND SCI TECH DEV", "COMPANY",
+  "KR", "MEDICAL AI", "COMPANY",
+  "KR", "SAMSUNG ELECTRONIC JOINT BASED CONSULTATION", "COMPANY",
+  "KR", "CNAI", "COMPANY",
+  "KR", "P C SOLUTION", "COMPANY",
+  "US", "ADRENALINEIP", "COMPANY",
+  "US", "TUSIMPLE", "COMPANY",
+  "US", "TECHTRONIC CORDLESS GP", "COMPANY",
+  "US", "UNITY TECH SF", "COMPANY",
+  "FR", "MYSCRIPT", "COMPANY",
+  "FR", "ISORG", "COMPANY",
+  "FR", "SAFRAN IDENTITY SECURITY", "COMPANY",
+  "FR", "TOTALENERGIES ONETECH", "COMPANY",
+  "DE", "CARIAD SE", "COMPANY",
+  "DE", "MAN TRUCK BUS SE", "COMPANY",
+  "LU", "GENPACT LUXEMBOURG S A R L II", "COMPANY"
+)
+
+applicants <- out %>%
+  filter(!is.na(applt_seq_nr), !is.na(applicant_country_final)) %>%
+  transmute(
+    docdb_family_id, family_filing_year,
+    country = applicant_country_final,
+    name = str_to_upper(coalesce(applicant_std_name, applicant_name)),
+    sector = coalesce(applicant_psn_sector, "UNKNOWN"),
+    # Punctuation becomes spaces, so that "INC." and "S.R.L." are found
+    words = str_squish(str_replace_all(coalesce(name, ""), "[^\\p{L}0-9㈜]+", " "))
+  )
+
+# Each name is looked up once
+type_by_words <- applicants %>%
+  distinct(words) %>%
+  mutate(words_type = case_when(
+    str_detect(words, firm_words) ~ "COMPANY",
+    str_detect(words, public_words) ~ "UNIVERSITY",
+    str_detect(words, business_words) ~ "COMPANY"
+  ))
+
+# The type of each name in PATSTAT, if at least 90% of its patents agree
+known_types <- applicants %>%
+  filter(sector != "UNKNOWN", words != "") %>%
+  count(country, words, sector, name = "n_patents") %>%
+  group_by(country, words) %>%
+  mutate(agree = n_patents / sum(n_patents)) %>%
+  ungroup() %>%
+  filter(agree >= 0.9) %>%
+  select(country, words, known_type = sector)
+
+applicants <- applicants %>%
+  left_join(known_types, by = c("country", "words")) %>%
+  left_join(type_by_words, by = "words") %>%
+  left_join(types_by_hand, by = c("country", "words")) %>%
+  mutate(
+    type_from = case_when(
+      sector != "UNKNOWN" ~ "PATSTAT",
+      !is.na(known_type) ~ "same name on other patents",
+      !is.na(words_type) ~ "words in the name",
+      !is.na(hand_type) ~ "coded by hand",
+      TRUE ~ "no type"
+    ),
+    sector = case_when(
+      type_from == "same name on other patents" ~ known_type,
+      type_from == "words in the name" ~ words_type,
+      type_from == "coded by hand" ~ hand_type,
+      TRUE ~ sector
+    ),
+    firms = str_detect(sector, "COMPANY"),
+    public_research = str_detect(sector, "UNIVERSITY|HOSPITAL|GOV NON-PROFIT")
+  )
+
+shares <- applicants %>%
+  filter(firms | public_research) %>%
+  # The same applicant is sometimes listed twice
+  distinct(docdb_family_id, country, name, .keep_all = TRUE) %>%
+  add_count(docdb_family_id, name = "n_applicants") %>%
+  mutate(share = 1 / n_applicants / (firms + public_research))
+
+shares <- bind_rows(
+  shares %>% filter(firms) %>% mutate(actor = "firms"),
+  shares %>% filter(public_research) %>% mutate(actor = "public_research")
+) %>%
+  group_by(docdb_family_id, family_filing_year, country, actor) %>%
+  summarise(share = sum(share), .groups = "drop")
+
+stopifnot(abs(sum(shares$share) - n_distinct(shares$docdb_family_id)) < 1e-3)
+write_csv(shares, file.path(data_dir, "ai_patents_country_actor.csv"))
+
+# Families per country, 2015-2022. Lost = no applicant from the country is a
+# firm or public research
+in_period <- function(df) filter(df, between(family_filing_year, 2015, 2022))
+
+countries <- in_period(applicants) %>%
+  group_by(country) %>%
+  summarise(families = n_distinct(docdb_family_id)) %>%
+  left_join(
+    in_period(shares) %>%
+      group_by(country) %>%
+      summarise(families_kept = n_distinct(docdb_family_id),
+                firms = sum(share[actor == "firms"]),
+                public_research = sum(share[actor == "public_research"])),
+    by = "country"
+  ) %>%
+  mutate(across(c(families_kept, firms, public_research), ~ coalesce(.x, 0)),
+         percent_lost = 100 * (1 - families_kept / families)) %>%
+  arrange(desc(families))
+write_csv(countries, file.path(data_dir, "ai_countries_actors.csv"))
+
+n_all <- n_distinct(in_period(out)$docdb_family_id)
+n_kept <- n_distinct(in_period(shares)$docdb_family_id)
+cat(sprintf("\n=== COUNTRIES AND ACTORS, 2015-2022 ===\n%d of %d families kept (%.1f%%)\n",
+            n_kept, n_all, 100 * n_kept / n_all))
+cat("\nWhere the applicant's type comes from:\n")
+print(count(in_period(applicants), type_from, sort = TRUE))
+print(countries, n = 20)
+cat("Saved ai_patents_country_actor.csv and ai_countries_actors.csv\n")

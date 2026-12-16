@@ -12,7 +12,7 @@
 # Saves ai_standards_technical_governance.csv:
 #   technical, governance, ...  corrected codes
 #   technical_llm, ...          Claude's original answers
-#   compare_with_patents        TRUE for the standards step 07 uses
+#   compare_with_patents        TRUE for the standards step 05 uses
 # and, only to read, in llm_reasons_coding/:
 #   technical_governance_llm_codes_and_reasons.csv  Claude's answers and
 #                               reasons, before the corrections
@@ -355,7 +355,7 @@ later_versions <- c(
 # Only when all standards are coded.
 # technical, governance, ...   final codes
 # technical_llm, ...           what the model answered
-# compare_with_patents         TRUE for the standards step 07 uses
+# compare_with_patents         TRUE for the standards step 05 uses
 final_path <- file.path(data_dir, "ai_standards_technical_governance.csv")
 
 if (nrow(coded) == nrow(standards) && run_name == corrections_run) {

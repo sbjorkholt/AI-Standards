@@ -792,7 +792,7 @@ print(f"Families to download ({FIRST_YEAR}-{LAST_YEAR}): {len(download):,}")
 # ============================================================================
 # The representative is the family member with an English abstract (if any),
 # then an English title, then any abstract, then the earliest filing.
-# English text avoids translation in step 05.
+# English text avoids translation in step 03c.
 
 QUERY_REPRESENTATIVE = """
 SELECT * FROM (
@@ -832,7 +832,7 @@ WHERE  pa.appln_id IN ({appln_ids})
   AND  pa.applt_seq_nr > 0
 """
 
-# Inventors of the representative (for the country fallback in step 04)
+# Inventors of the representative (for the country fallback in step 03a)
 QUERY_INVENTORS = """
 SELECT pa.appln_id,
        pa.invt_seq_nr,
@@ -927,7 +927,7 @@ print(f"Blocks: 1 = {first['block1'].sum():,}, 2 = {first['block2'].sum():,}, "
 print("\nTop 15 offices of the representative application:")
 print(first["appln_auth"].value_counts().head(15).to_string())
 
-print("\nTop 15 applicant countries (blank = missing, imputed in step 04):")
+print("\nTop 15 applicant countries (blank = missing, imputed in step 03a):")
 print(ai_patents["applicant_country"].fillna("").value_counts()
       .head(15).to_string())
 
@@ -1154,7 +1154,7 @@ print(f"\nSaved to {extra_path}")
 #   family_applicant_country: most common country among the family's applicants
 #   family_inventor_country:  most common country among the family's inventors
 # "Most common" = most distinct people, then most applications, then
-# alphabetical. Step 04 uses these before falling back on the patent office.
+# alphabetical. Step 03a uses these before falling back on the patent office.
 #
 # Can be run on its own after the imports, connection and PART 2 helper
 # cells: it reads the main file back from disk.
@@ -1276,7 +1276,7 @@ print(f"\nSaved ai_patents_family_country.csv ({len(out):,} rows)")
 #
 #   ai_patents_family_english.csv  one row per family that has English text
 #     on another member when its representative has none: title_en and/or
-#     abstract_en (preferring EP, then WO, then US). Step 05 can skip
+#     abstract_en (preferring EP, then WO, then US). Step 03c can skip
 #     translating these.
 #
 # Artificial applications (appln_id 900,000,000 and above, created by
@@ -1400,7 +1400,7 @@ print(f"Saved {CODES_PATH} ({n_rows9:,} rows)")
 # family has one, then one with an English title. So this mainly adds English
 # TITLES for families whose representative has an English abstract but a
 # title in another language. For abstracts it should find (almost) nothing;
-# the count printed below checks that. Step 05 uses this file to skip
+# the count printed below checks that. Step 03c uses this file to skip
 # translations. Reads the main file's language columns from disk.
 main9 = pd.read_csv("ai_patents_patstat_wipo.csv",
                     usecols=["appln_id", "docdb_family_id",

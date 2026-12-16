@@ -1,18 +1,16 @@
 ##############################################################################
-# 03b: Find the AI subdomain (what it does) and application field (where it is
-# used) of each patent family, from its CPC and IPC codes
+# 03b: Give each patent family its domains (what the AI does) and fields (where
+# it is used), and show which patent topics the AI standards do not cover
 #
-# Needs ai_families_wipo2019.csv and ai_patents_family_codes.csv (step 03),
-#       ai_patents_with_country.csv (step 04, only for the check at the end)
-# Saves ai_patents_family_subdomains.csv, one row per family:
-#   n_subdomains  number of subdomains (0 = unassigned)
-#   sub_...       share in each subdomain; they sum to 1
-#   field_...     0/1; a family can have several fields, or none
+# Run after step 03a and step 02c. Change the groups in patent_groups.csv and
+# their link to the standards in patent_standards_link.csv, not here.
+#
+# Saves
+#   ai_patents_domains_fields.csv   one row per family
+#   patent_topics_vs_standards.csv  one row per patent topic
 ##############################################################################
 
-library(dplyr)
-library(stringr)
-library(readr)
+library(data.table)
 library(here)
 
 # Where the data is: the folder named in data_path.txt, or data/ in the project
@@ -21,134 +19,223 @@ data_dir <- if (file.exists(here("data_path.txt"))) {
 } else {
   here("data")
 }
+path <- function(file) file.path(data_dir, file)
 
-# --- Codes ------------------------------------------------------------------
-# Patterns match the start of a code written without spaces, e.g. G06N3/08.
+period <- 2015:2022     # years used in the analysis and in the summaries
+few_standards <- 5      # a topic with fewer standards than this is marked "few"
 
-# Functional groups
-functional <- c(
-  computer_vision       = "^(G06T|G06V|G06K9/)",
-  nlp                   = "^(G06F40/|G06F17/2[78])",
-  speech                = "^G10L",
-  information_retrieval = "^(G06F16/|G06F17/30|G06F17/16)",
-  robotics_control      = "^(B25J9/|G05D1/|G05B13/)"
-)
-
-# AI methods: used only when no functional group applies
-methods <- "^(G06N(3|5|7|20|99)/|G06F15/18|G06F18/|G06F2218/)"
-
-# Application fields
-fields <- c(
-  medical  = "^(A61B5/|G16H|G06F19/|G16B40/|G16C20/70)",
-  vehicles = "^(B60W|B62D15/|B60G2600/)",
-  telecom  = "^(H04L|H04N21/|H04Q|H04R25/)",
-  business = "^G06Q"
-)
-
-# AI-specific codes (WIPO 2019, block 1; BLOCK1_CPC in step 03) inside the
-# field classes. Vehicle-control codes count as robotics_control, the others
-# as AI methods.
-block1_vehicles <- paste0("^(B60W30/(06|1[0-2]|1[4-7])|B62D15/0285$|",
-                          "B60G2600/187[689]$)")
-block1_fields <- paste0(
-  "^(A61B5/726[4-7]|G06F19/(24|707)$|H04N21/466[2-6]|H04R25/507$|",
-  "H04L(2012/5686|2025/03464|2025/03554|25/0254|25/03165|41/16|45/08)$|",
-  "H04Q2213/(054|13343|343)$)"
-)
-
-# In the download only because step 03 asked for whole subclasses or a wider
-# prefix; no subdomain or field uses them
-not_used <- "^(G06N$|G06N10/|G06F17/2)"
-
-# --- Map each code once -----------------------------------------------------
-families <- read_csv(file.path(data_dir, "ai_families_wipo2019.csv"),
-                     show_col_types = FALSE) %>%
-  select(docdb_family_id, family_filing_year)
-codes <- read_csv(file.path(data_dir, "ai_patents_family_codes.csv"),
-                  show_col_types = FALSE)
-stopifnot(!anyDuplicated(families$docdb_family_id),
-          all(codes$docdb_family_id %in% families$docdb_family_id))
-
-map <- tibble(symbol = unique(codes$symbol)) %>%
-  mutate(code = str_remove_all(symbol, "\\s"))
-for (g in names(functional)) {
-  map[[g]] <- str_detect(map$code, functional[[g]])
+# --- Read the groups and the link -------------------------------------------
+read_table <- function(file) {
+  fread(path(file), colClasses = "character", na.strings = NULL,
+        encoding = "UTF-8")
 }
-for (f in names(fields)) {
-  map[[paste0("field_", f)]] <- str_detect(map$code, fields[[f]])
+groups <- read_table("patent_groups.csv")
+link   <- read_table("patent_standards_link.csv")
+
+# Same groups in both files, and every code in the link is used by the standards
+stopifnot(!anyDuplicated(groups$patent_group), !anyDuplicated(link$patent_group),
+          setequal(paste(groups$kind, groups$patent_group),
+                   paste(link$kind, link$patent_group)))
+groups <- merge(groups, link, by = c("kind", "patent_group"), sort = FALSE)
+
+standards <- fread(path("ai_standards_final.csv"), encoding = "UTF-8")
+standards <- standards[compare_with_patents == TRUE]
+count_standards <- function(kind, code) {
+  col <- paste0(kind, c("_1", "_2"))
+  sum(standards[[col[1]]] == code | standards[[col[2]]] == code)
 }
-map <- map %>%
-  mutate(
-    robotics_control = robotics_control | str_detect(code, block1_vehicles),
-    # Every other code in the file is there because it is a block 1 code
-    other_block1 = !if_any(where(is.logical)) &
-      !str_detect(code, methods) & !str_detect(code, not_used),
-    ai_methods = str_detect(code, methods) | str_detect(code, block1_fields) |
-      other_block1
-  )
-
-cat("Block 1 codes outside all groups and fields (counted as AI methods):\n",
-    paste(sort(map$code[map$other_block1]), collapse = ", "), "\n\n")
-
-# TRUE for families with at least one code marked in column `col` of the map
-has_code <- function(col) {
-  ids <- codes$docdb_family_id[codes$symbol %in% map$symbol[map[[col]]]]
-  families$docdb_family_id %in% ids
+groups[, n_standards := mapply(count_standards, kind, standards_code)]
+groups[standards_code == "none", n_standards := 0L]
+wrong <- groups[standards_code != "none" & n_standards == 0, patent_group]
+if (length(wrong) > 0) {
+  stop("No standards have the code these groups are linked to: ",
+       paste(wrong, collapse = ", "))
 }
 
-# --- Subdomain shares and fields per family ---------------------------------
-in_group <- sapply(names(functional), has_code)
-n_functional <- rowSums(in_group)
-methods_only <- n_functional == 0 & has_code("ai_methods")
+# --- Read the patents -------------------------------------------------------
+# One application represents each family; its title and abstract are used
+text <- fread(path("ai_patents_patstat_wipo.csv"), encoding = "UTF-8",
+              select = c("appln_id", "docdb_family_id", "family_filing_year",
+                         "appln_title", "appln_abstract"))
+text <- unique(text, by = "docdb_family_id")
+families <- text[, .(docdb_family_id, family_filing_year)]
+n <- nrow(families)
 
-out <- families %>%
-  mutate(n_subdomains = as.integer(n_functional + methods_only))
-for (g in names(functional)) {
-  out[[paste0("sub_", g)]] <- in_group[, g] / pmax(n_functional, 1)
+# Codes: all codes of that application, plus the AI-related codes of the rest of
+# the family. Written without spaces, e.g. G06N3/08.
+own <- fread(path("ai_patents_extra_vars.csv"),
+             select = c("appln_id", "cpc_codes", "ipc_codes"))
+own <- own[match(text$appln_id, appln_id)]
+split_codes <- function(x) {
+  parts <- strsplit(x, ";", fixed = TRUE)
+  data.table(family = rep(seq_len(n), lengths(parts)), symbol = unlist(parts))
 }
-out$sub_ai_methods <- as.numeric(methods_only)
-out$sub_unassigned <- as.numeric(out$n_subdomains == 0)
-for (f in names(fields)) {
-  out[[paste0("field_", f)]] <- as.integer(has_code(paste0("field_", f)))
+other <- fread(path("ai_patents_family_codes.csv"),
+               select = c("docdb_family_id", "symbol"))
+other <- other[, .(family = match(docdb_family_id, families$docdb_family_id),
+                   symbol)]
+other <- other[!is.na(family)]    # families from 2026 are not downloaded
+codes <- rbind(split_codes(own$cpc_codes), split_codes(own$ipc_codes), other)
+codes <- codes[!is.na(symbol) & symbol != ""]
+rm(own, other)
+
+symbols <- data.table(symbol = unique(codes$symbol))
+symbols[, code := gsub("\\s", "", symbol)]
+codes[, symbol := match(symbol, symbols$symbol)]
+codes <- unique(codes)
+
+# --- Find the families in each group ----------------------------------------
+# A code belongs to a group if it starts with one of the group's codes and not
+# with one of its exceptions. A few groups are also found by words.
+starts_with_any <- function(x, prefixes) {
+  prefixes <- trimws(strsplit(prefixes, ";", fixed = TRUE)[[1]])
+  Reduce(`|`, lapply(prefixes[prefixes != ""], function(p) startsWith(x, p)),
+         rep(FALSE, length(x)))
 }
-out <- out %>% mutate(across(starts_with("sub_"), ~ round(.x, 6)))
-
-stopifnot(nrow(out) == nrow(families),
-          all(abs(rowSums(select(out, starts_with("sub_"))) - 1) < 1e-4))
-
-write_csv(out, file.path(data_dir, "ai_patents_family_subdomains.csv"))
-cat("Saved ai_patents_family_subdomains.csv -", nrow(out), "families\n")
-
-# --- Check: shares overall, 2015-2022 and by country ------------------------
-pct <- function(d) {
-  d %>% summarise(families = n(),
-                  across(starts_with(c("sub_", "field_")),
-                         ~ round(100 * mean(.x), 1)))
+find_families <- function(codes_in, codes_out, words, words_in) {
+  hit <- starts_with_any(symbols$code, codes_in) &
+    !starts_with_any(symbols$code, codes_out)
+  found <- rep(FALSE, n)
+  found[codes$family[hit[codes$symbol]]] <- TRUE
+  if (words != "") {
+    found <- found | grepl(words, text$appln_title, ignore.case = TRUE, perl = TRUE)
+    if (words_in == "title and abstract") {
+      found <- found |
+        grepl(words, text$appln_abstract, ignore.case = TRUE, perl = TRUE)
+    }
+  }
+  which(found)
 }
-period <- out %>% filter(between(family_filing_year, 2015, 2022))
+members <- Map(find_families, groups$codes, groups$except, groups$words,
+               groups$words_in)
+names(members) <- groups$patent_group
+rm(text, codes)
 
-cat("\nShare of families (%), all years and 2015-2022:\n")
-print(as.data.frame(t(bind_rows(all_years = pct(out),
-                                y2015_2022 = pct(period), .id = "years"))))
-cat("\nNumber of subdomains per family (%), 2015-2022:\n")
-print(round(100 * prop.table(table(period$n_subdomains)), 1))
+# Broad groups (fallback = yes) only count when nothing more specific fits:
+#   machine_learning  when the family has no other domain
+#   other domains     when no other group with the same parent fits
+#   fields            when the family has no other field
+raw <- members
+in_any <- function(which_groups) unique(unlist(raw[which_groups]))
+for (g in groups[fallback == "yes", patent_group]) {
+  this <- groups[patent_group == g]
+  specific <- if (this$kind == "field") {
+    groups[kind == "field" & fallback != "yes", patent_group]
+  } else if (this$parent == "machine_learning") {
+    groups[kind == "domain" & parent != "machine_learning", patent_group]
+  } else {
+    groups[kind == "domain" & parent == this$parent & fallback != "yes",
+           patent_group]
+  }
+  members[[g]] <- setdiff(raw[[g]], in_any(specific))
+}
+rm(raw)
+in_any <- function(which_groups) unique(unlist(members[which_groups]))
 
-# First-named applicant's country, families from all years
-country <- read_csv(file.path(data_dir, "ai_patents_with_country.csv"),
-                    col_select = c(docdb_family_id, applt_seq_nr,
-                                   applicant_country_final),
-                    show_col_types = FALSE) %>%
-  arrange(docdb_family_id, applt_seq_nr) %>%
-  distinct(docdb_family_id, .keep_all = TRUE) %>%
-  select(docdb_family_id, country = applicant_country_final)
+# --- One row per family -----------------------------------------------------
+# patent_domains, patent_fields  all patent groups, separated by ;
+# domain_...  share in each standards domain (domain_group in the standards).
+#             Split equally, and the shares sum to 1
+#   domain_no_standards  only has domains that no standards match
+#   domain_unassigned    no domain found
+# field_...   1 = in this standards field; a family can have several, or none
+list_groups <- function(k) {
+  g <- groups[kind == k, patent_group]
+  long <- data.table(family = unlist(members[g]),
+                     group = rep(g, lengths(members[g])))
+  long <- long[, .(all = paste(group, collapse = "; ")), by = family]
+  long$all[match(seq_len(n), long$family)]
+}
+out <- copy(families)
+out[, patent_domains := list_groups("domain")]
+out[, patent_fields := list_groups("field")]
 
-cat("\nShare of families (%) in the 15 largest countries, all years:\n")
-out %>%
-  inner_join(country, by = "docdb_family_id") %>%
-  filter(!is.na(country)) %>%
-  group_by(country) %>%
-  pct() %>%
-  slice_max(families, n = 15) %>%
-  rename_with(~ str_remove(.x, "^(sub|field)_")) %>%
-  as.data.frame() %>%
-  print()
+in_standards_group <- function(k) {
+  used <- sort(setdiff(unique(groups[kind == k, standards_group]), "none"))
+  sapply(used, function(s) {
+    seq_len(n) %in% in_any(groups[kind == k & standards_group == s, patent_group])
+  })
+}
+domain <- in_standards_group("domain")
+n_domains <- rowSums(domain)
+for (d in colnames(domain)) {
+  set(out, j = paste0("domain_", d),
+      value = round(domain[, d] / pmax(n_domains, 1), 6))
+}
+out[, domain_no_standards := as.integer(n_domains == 0 & !is.na(patent_domains))]
+out[, domain_unassigned := as.integer(is.na(patent_domains))]
+field <- in_standards_group("field")
+for (f in colnames(field)) {
+  set(out, j = paste0("field_", f), value = as.integer(field[, f]))
+}
+
+domain_cols <- grep("^domain_", names(out), value = TRUE)
+field_cols  <- grep("^field_", names(out), value = TRUE)
+stopifnot(all(abs(rowSums(out[, ..domain_cols]) - 1) < 1e-4))
+fwrite(out, path("ai_patents_domains_fields.csv"))
+cat("Saved ai_patents_domains_fields.csv:", n, "families\n")
+
+# --- Which patent topics do the AI standards not cover? ---------------------
+# not covered     the topic has no matching standards (none in the link)
+# loosely covered the closest standards are only a partial match
+# few             fewer than `few_standards` standards match
+# Standards are coded less finely than patents, so a topic can be "covered" by
+# its broader standards domain without any standard on that exact topic.
+in_period <- families$family_filing_year %in% period
+n_period <- sum(in_period)
+topics <- groups[, .(kind, patent_group, covers,
+                     families = vapply(members, function(m) sum(in_period[m]), 0L),
+                     standards_code, n_standards, match, note)]
+topics[, pct_families := round(100 * families / n_period, 1)]
+topics[, coverage := fcase(standards_code == "none", "not covered",
+                           match == "partial", "loosely covered",
+                           n_standards < few_standards, "few",
+                           default = "covered")]
+topics[, coverage := factor(coverage, c("not covered", "loosely covered", "few",
+                                        "covered"))]
+setorder(topics, kind, coverage, -families)
+setcolorder(topics, c("kind", "patent_group", "covers", "coverage", "families",
+                      "pct_families"))
+fwrite(topics, path("patent_topics_vs_standards.csv"))
+
+years <- paste0(min(period), "-", max(period))
+cat("\n=== PATENT TOPICS AND THE", nrow(standards), "TECHNICAL AI STANDARDS ===\n")
+cat("Families from ", years, ": ", n_period,
+    ". A family can be in several topics.\n", sep = "")
+for (level in setdiff(levels(topics$coverage), "covered")) {
+  cat("\n", toupper(level), "\n", sep = "")
+  print(topics[coverage == level,
+               .(kind, patent_group, families, `%` = pct_families, n_standards)],
+        row.names = FALSE)
+}
+pct <- function(x) paste0(round(100 * mean(x[in_period]), 1), "%")
+for (k in c("domain", "field")) {
+  none <- groups[kind == k & standards_code == "none", patent_group]
+  rest <- groups[kind == k & standards_code != "none", patent_group]
+  has_none <- seq_len(n) %in% in_any(none)
+  has_rest <- seq_len(n) %in% in_any(rest)
+  cat("\nFamilies in a ", k, " that is not covered: ", pct(has_none),
+      " (", pct(has_none & !has_rest), " have no other ", k, "). No ", k,
+      " found: ", pct(!has_none & !has_rest), "\n", sep = "")
+}
+
+# --- Check: share of families per domain and field --------------------------
+shares <- function(d) {
+  round(100 * colMeans(d[, c(..domain_cols, ..field_cols)]), 1)
+}
+cat("\nShare of families (%):\n")
+print(cbind(all_years = shares(out), period = shares(out[in_period])))
+
+# By country of the first-named applicant, if step 03a has been run
+if (file.exists(path("ai_patents_with_country.csv"))) {
+  country <- fread(path("ai_patents_with_country.csv"),
+                   select = c("docdb_family_id", "applt_seq_nr",
+                              "applicant_country_final"))
+  setorder(country, docdb_family_id, applt_seq_nr)
+  country <- unique(country, by = "docdb_family_id")
+  country <- country$applicant_country_final[match(out$docdb_family_id,
+                                                   country$docdb_family_id)]
+  largest <- names(sort(table(country[in_period]), decreasing = TRUE))[1:12]
+  cat("\nThe 12 largest countries, ", years, " (%):\n", sep = "")
+  print(sapply(largest, function(x) shares(out[in_period & country %in% x])))
+}

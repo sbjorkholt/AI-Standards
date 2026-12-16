@@ -1,5 +1,5 @@
 ##############################################################################
-# 05: Translate patent titles and abstracts that are not in English, with
+# 03c: Translate patent titles and abstracts that are not in English, with
 # Azure Translator
 #
 # Can be stopped and started again at any time. Every batch is saved in
@@ -8,6 +8,10 @@
 #
 # The free limit is 2 million characters per key and month. The script stays
 # below it, as long as the keys keep their order in .Renviron.
+#
+# Order: the patents in the main analysis first, then the other patents from
+# 2015-2022, then the other years as long as there is room in the free limit.
+# Run 03a first: its ai_patents_country_actor.csv says who is in the analysis.
 #
 # Saves ai_patents_translated.parquet, with the English text in title_final
 # and abstract_final. Text that is not translated yet stays in its original
@@ -29,8 +33,7 @@ chars_per_minute      <- 30000   # per key. The free tier allows 2M characters
                                  # per hour, enforced at about 33,300 per minute;
                                  # a request above that is refused (HTTP 429)
 max_429_per_batch     <- 8       # stop if one batch is refused this often
-first_from_year       <- 2015    # texts with priority year (earliest_filing_year)
-                                 # from this year on are translated first
+analysis_years        <- 2015:2022   # priority years translated first
 
 # Where the data is: the folder named in data_path.txt, or data/ in the project
 data_dir <- if (file.exists(here("data_path.txt"))) {
@@ -72,10 +75,23 @@ patents <- read_csv(file.path(data_dir, "ai_patents_patstat_wipo.csv"),
 reps <- patents %>% distinct(appln_id, .keep_all = TRUE)
 cat("Applications (one per family):", nrow(reps), "\n")
 
+# In the main analysis = 2015-2022, a firm or public research applicant (03a),
+# and an abstract (others are not embedded)
+with_actor <- read_csv(file.path(data_dir, "ai_patents_country_actor.csv"),
+                       col_select = docdb_family_id, show_col_types = FALSE)
+priorities <- c("1 main analysis", "2 other patents 2015-2022", "3 other years")
+reps <- reps %>%
+  mutate(priority = case_when(
+    !family_filing_year %in% analysis_years ~ priorities[3],
+    docdb_family_id %in% with_actor$docdb_family_id & !is.na(appln_abstract) ~
+      priorities[1],
+    TRUE ~ priorities[2]
+  ))
+
 needed <- bind_rows(
-  reps %>% transmute(appln_id, earliest_filing_year, field = "title",
+  reps %>% transmute(appln_id, priority, field = "title",
                      source_lang = appln_title_lg, source_text = appln_title),
-  reps %>% transmute(appln_id, earliest_filing_year, field = "abstract",
+  reps %>% transmute(appln_id, priority, field = "abstract",
                      source_lang = appln_abstract_lg, source_text = appln_abstract)
 ) %>%
   filter(!is.na(source_text), source_text != "",
@@ -116,14 +132,10 @@ if (!file.exists(seed_path) && dir.exists(old_dir) && file.exists(old_main)) {
 # =============================================================================
 
 done <- read_translations()
-# A text used by several applications gets the earliest of their priority years
+# A text used by several applications gets the first of their priorities
 todo <- needed %>%
   anti_join(done %>% select(field, source_text), by = c("field", "source_text")) %>%
-  group_by(field, source_text) %>%
-  mutate(year = suppressWarnings(min(earliest_filing_year, na.rm = TRUE))) %>%
-  ungroup() %>%
-  mutate(year = ifelse(is.finite(year), year, NA),
-         first = !is.na(year) & year >= first_from_year) %>%
+  arrange(priority) %>%
   distinct(field, source_text, .keep_all = TRUE)
 
 cat("\n=== TRANSLATION OVERVIEW ===\n")
@@ -133,8 +145,9 @@ overview <- needed %>%
   summarise(needed = n(), done = sum(!is_left), left = sum(is_left), .groups = "drop")
 print(overview)
 cat("Characters left:", format(sum(nchar(todo$source_text)), big.mark = ","), "\n")
-cat(sprintf("  of which priority year %d or later (sent first): %s\n", first_from_year,
-            format(sum(nchar(todo$source_text[todo$first])), big.mark = ",")))
+cat("By priority:\n")
+print(todo %>% group_by(priority) %>%
+        summarise(texts = n(), characters = sum(nchar(source_text))))
 cat("Left by language:\n")
 print(todo %>% count(source_lang, sort = TRUE), n = 15)
 
@@ -198,14 +211,14 @@ if (nrow(todo) == 0) {
 } else if (!any(usable)) {
   cat("\nNo AZURE_TRANSLATE_KEY set: skipping translation.\n")
 } else {
-  # Priority year first_from_year and later goes first; batches keep one field
-  # and one language each (Azure is told the source language per request)
+  # In order of priority; batches keep one field and one language each (Azure
+  # is told the source language per request)
   todo <- todo %>%
-    arrange(desc(first), field, source_lang) %>%
-    group_by(first, field, source_lang) %>%
+    arrange(priority, field, source_lang) %>%
+    group_by(priority, field, source_lang) %>%
     mutate(batch = make_batches(nchar(source_text))) %>%
     ungroup() %>%
-    mutate(batch = paste(first, field, source_lang, batch))
+    mutate(batch = paste(priority, field, source_lang, batch))
   batches <- unique(todo$batch)
 
   used       <- used_this_month(done)
@@ -352,7 +365,10 @@ cat("Titles translated:   ", nrow(en_title), "of", sum(needed$field == "title"),
 cat("Abstracts translated:", nrow(en_abs), "of", sum(needed$field == "abstract"), "\n")
 if (nrow(left) > 0) {
   cat("NOT YET TRANSLATED (kept in the original language):\n")
-  print(left %>% count(field, source_lang, sort = TRUE), n = 15)
+  print(left %>% count(priority, field))
+}
+if (!any(left$priority == priorities[1])) {
+  cat("All patents in the main analysis are in English: step 04 can run.\n")
 }
 
 write_parquet_safely(patents_out, out_path)

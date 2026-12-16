@@ -168,7 +168,7 @@ We work in rounds and change the list as we learn what is in the standards.
    prompt.
 2. **Go over the output and adjust** the list and the rules. Repeat step 1 until
    little needs changing.
-3. **Code all 589 standards** with the final codebook, and correct the codes by
+3. **Code all 595 standards** with the final codebook, and correct the codes by
    hand. Read closely: everything marked "unsure" or `other`, and every standard
    in a small group. Skim the rest. Merge small groups. Settle the list before
    looking at any country results.

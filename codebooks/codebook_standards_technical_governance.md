@@ -91,7 +91,7 @@ None of these are in the warm-up or validation samples.
    this codebook. Agreement: technical 78%, governance 70%, foundational
    88%, about_ai 85% (kappa 0.57, 0.42, 0.63, 0.63). The disagreements led
    to the rules for specific kinds of standards in version 2.
-2. **LLM.** Claude Opus 5.5 codes all 589 standards with the final codebook
+2. **LLM.** Claude Opus 5.5 codes all 595 standards with the final codebook
    as its instructions (`02a_llm_coding_technical_governance.R`). Model,
    prompt and output are saved in `technical_governance/` in the data folder.
    A second run, to see how stable the codes are, is optional.

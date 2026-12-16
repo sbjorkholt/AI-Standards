@@ -184,7 +184,7 @@ year_manual <- tribble(
   12489, 2025L,  # ETSI GR PDL 032 V1.1.1  (22 Apr 2025)
   12482, 2026L,  # ETSI GR ZSM 020 V1.1.1  (28 Jan 2026)
   12484, 2026L,  # ETSI GS ENI 005 V4.1.1  (15 Jan 2026)
-  12487, 2025L,  # ETSI TR 103 910 V1.1.1  (14 Feb 2025)
+  12906, 2025L,  # ETSI TR 103 910 V1.1.1  (14 Feb 2025)
   12490, 2025L,  # ETSI TR 104 027 V1.1.1  (31 Oct 2025)
   12483, 2026L,  # ETSI TR 104 159 V1.1.1  (15 Jan 2026)
   12485, 2026L,  # ETSI TS 104 008 V1.1.1  (7 Jan 2026)
@@ -234,6 +234,13 @@ standards <- standards %>%
   left_join(year_manual, by = "original_id") %>%
   mutate(year = coalesce(year_from_name, year_manual)) %>%
   select(-year_from_name, -year_manual)
+
+# ITU sometimes gives a standard a new number, and then the year is not found
+not_found <- setdiff(year_manual$original_id, standards$original_id)
+if (length(not_found) > 0) {
+  warning("Hand-coded years for numbers not in the download: ",
+          paste(not_found, collapse = ", "), ". Check if they have new numbers.")
+}
 
 cat("\nYear extracted:", sum(!is.na(standards$year)), "/", nrow(standards),
     "(", sum(standards$original_id %in% year_manual$original_id),
@@ -293,6 +300,15 @@ standards <- standards %>%
   filter(!is.na(year))
 
 cat("After excluding standards without a year:", nrow(standards), "\n")
+
+# No title and no summary, so there is nothing to code or compare.
+# In December 2026 only ITU-T L.1421 Amd. 1.
+no_text <- (is.na(standards$title) | standards$title == "-") &
+  is.na(standards$summary_clean)
+
+cat("No title or summary (dropped):", standards$standard_name[no_text], "\n")
+
+standards <- standards[!no_text, ]
 
 # National bodies: only international and regional bodies are kept.
 # TTA (Korea) is the only national body in the ITU Landscape download
