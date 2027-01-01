@@ -15,8 +15,12 @@ Columns in both:
   n_standards             number of standards in the window
   sim_top1, _top5, _top10 mean of the 1, 5 or 10 most similar standards. Empty if
                           the window has fewer standards than that
-  sim_top5_centered       top 5 after subtracting the mean embedding, which
-                          spreads the values out more (first file only)
+  sim_top1_separate, ...  the same after subtracting the patents' mean from the
+                          patents and the standards' mean from the standards.
+                          Takes away the general technical language they share.
+                          sim_top5_separate is the main measure
+  sim_top5_centered       top 5 after subtracting one mean for both. Almost only
+                          the patents' mean (first file only)
 """
 
 import os
@@ -124,6 +128,17 @@ def mean_embedding(emb, meta, std):
     return (total / n).astype("float32")
 
 
+def separate_means(emb, meta, std):
+    """Mean of the patents and mean of the standards, all with length 1."""
+    total, n = np.zeros(emb.shape[1]), 0
+    for year in YEARS:
+        for rows in chunks(meta, year):
+            total += norm_rows(np.asarray(emb[rows], dtype="float32")).sum(
+                axis=0, dtype="float64")
+            n += len(rows)
+    return (total / n).astype("float32"), norm_rows(std).mean(axis=0)
+
+
 # =============================================================================
 # PART 2: From similarities to one number per patent
 # =============================================================================
@@ -173,6 +188,8 @@ def save_parts(path, parts):
 def similarity_parts(emb, meta, std, std_info):
     center = mean_embedding(emb, meta, std)
     std_norm, std_centered = norm_rows(std), norm_rows(std - center)
+    pat_mean, std_mean = separate_means(emb, meta, std)
+    std_separate = norm_rows(std_norm - std_mean)
     std_year = std_info["year"].to_numpy()
     sets = {
         "all technical": np.ones(len(std), dtype=bool),
@@ -191,18 +208,22 @@ def similarity_parts(emb, meta, std, std_info):
 
         for rows in chunks(meta, year):
             pat = np.asarray(emb[rows], dtype="float32")
-            sim = norm_rows(pat) @ std_norm.T
+            pat_norm = norm_rows(pat)
+            sim = pat_norm @ std_norm.T
+            sim_separate = norm_rows(pat_norm - pat_mean) @ std_separate.T
             sim_centered = norm_rows(pat - center) @ std_centered.T
             for set_name, in_set in sets.items():
                 for w, in_w in in_window.items():
                     cols = in_set & in_w
                     s = sort_desc(sim[:, cols])
+                    s_separate = sort_desc(sim_separate[:, cols])
                     out = meta.loc[rows, ["docdb_family_id", "appln_id", "year"]].copy()
                     out["standards"] = set_name
                     out["window"] = w
                     out["n_standards"] = int(cols.sum())
                     for n in TOP:
                         out[f"sim_top{n}"] = top_mean(s, n)
+                        out[f"sim_top{n}_separate"] = top_mean(s_separate, n)
                     out["sim_top5_centered"] = top_mean(
                         sort_desc(sim_centered[:, cols]), 5)
                     yield out
@@ -219,12 +240,16 @@ def similarity_parts(emb, meta, std, std_info):
 # =============================================================================
 def placebo_parts(emb, meta, std, std_info):
     std_norm = norm_rows(std)
+    pat_mean, std_mean = separate_means(emb, meta, std)
+    std_separate = norm_rows(std_norm - std_mean)
     std_year = std_info["year"].to_numpy()
     std_org = std_info["organization"].to_numpy()
 
     for year in PLACEBO_YEARS:
         for rows in chunks(meta, year):
-            sim = norm_rows(np.asarray(emb[rows], dtype="float32")) @ std_norm.T
+            pat_norm = norm_rows(np.asarray(emb[rows], dtype="float32"))
+            sim = pat_norm @ std_norm.T
+            sim_separate = norm_rows(pat_norm - pat_mean) @ std_separate.T
             for org in PLACEBO_ORGS:
                 in_org = np.ones(len(std), dtype=bool) if org == "all" else std_org == org
                 for width in PLACEBO_WIDTHS:
@@ -234,6 +259,7 @@ def placebo_parts(emb, meta, std, std_info):
                     n_equal = int(min(c.sum() for c in side.values()))
                     for direction, cols in side.items():
                         s = sort_desc(sim[:, cols])
+                        s_separate = sort_desc(sim_separate[:, cols])
                         out = meta.loc[rows, ["docdb_family_id", "appln_id", "year"]].copy()
                         out["organization"] = org
                         out["width"] = width
@@ -242,8 +268,11 @@ def placebo_parts(emb, meta, std, std_info):
                         out["n_equal"] = n_equal
                         for n in TOP:
                             out[f"sim_top{n}"] = top_mean(s, n)
-                        out["sim_top1_equal"] = top_mean_equal(s, 1, n_equal)
-                        out["sim_top5_equal"] = top_mean_equal(s, 5, n_equal)
+                            out[f"sim_top{n}_separate"] = top_mean(s_separate, n)
+                        for n in (1, 5):
+                            out[f"sim_top{n}_equal"] = top_mean_equal(s, n, n_equal)
+                            out[f"sim_top{n}_separate_equal"] = top_mean_equal(
+                                s_separate, n, n_equal)
                         yield out
 
 

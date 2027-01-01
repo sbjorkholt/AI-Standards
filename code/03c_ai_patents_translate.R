@@ -156,9 +156,11 @@ print(todo %>% count(source_lang, sort = TRUE), n = 15)
 # =============================================================================
 
 key_envs    <- c("AZURE_TRANSLATE_KEY", "AZURE_TRANSLATE_KEY2",
-                 "AZURE_TRANSLATE_KEY3", "AZURE_TRANSLATE_KEY4")
+                 "AZURE_TRANSLATE_KEY3", "AZURE_TRANSLATE_KEY4",
+                 "AZURE_TRANSLATE_KEY5", "AZURE_TRANSLATE_KEY6")
 region_envs <- c("AZURE_TRANSLATE_REGION", "AZURE_TRANSLATE_REGION2",
-                 "AZURE_TRANSLATE_REGION3", "AZURE_TRANSLATE_REGION4")
+                 "AZURE_TRANSLATE_REGION3", "AZURE_TRANSLATE_REGION4",
+                 "AZURE_TRANSLATE_REGION5", "AZURE_TRANSLATE_REGION6")
 keys    <- vapply(key_envs, Sys.getenv, "", USE.NAMES = FALSE)
 regions <- vapply(region_envs, Sys.getenv, "", USE.NAMES = FALSE)
 regions[regions == ""] <- "norwayeast"

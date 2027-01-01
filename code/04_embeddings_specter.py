@@ -2,6 +2,8 @@
 04: Make SPECTER2 embeddings of the standards and patents
 
 The text is title + [SEP] + abstract (for standards: summary and application).
+Only patents from priority years 2015-2022 are embedded, since step 05 uses no
+other years. All standards are embedded.
 
 Needs ai_standards_cleaned.csv (step 02), ai_patents_translated.parquet
 (step 03c) and the pyarrow package. Countries are added at step 06.
@@ -10,8 +12,13 @@ Saves in data/embeddings/:
   std_embeddings.npy, pat_embeddings.npy   the embeddings
   standards_meta.csv, patents_meta.csv     numbers and year, in the same row order
 
-Can be stopped and started again. If the texts have changed since, it stops
-and asks you to delete the half-finished .mmap file.
+Uses the graphics card if PyTorch can (see Practical notes in the README),
+otherwise the processor.
+
+Can be stopped and started again. The half-finished file is kept in
+data/embeddings_unfinished/ in the project folder, not in the shared folder, so
+OneDrive does not upload it again and again. If the texts have changed since, the
+script stops and asks you to delete that file.
 """
 
 import os
@@ -33,9 +40,13 @@ if os.path.exists(PATH_FILE):
     with open(PATH_FILE, encoding="utf-8-sig") as f:
         DATA_DIR = f.readline().strip()
 EMB_DIR = os.path.join(DATA_DIR, "embeddings")
+WORK_DIR = os.path.join(PROJECT_DIR, "data", "embeddings_unfinished")
 os.makedirs(EMB_DIR, exist_ok=True)
+os.makedirs(WORK_DIR, exist_ok=True)
 
-BATCH_SIZE = 8
+DEVICE = "cuda" if torch.cuda.is_available() else "cpu"
+BATCH_SIZE = 32 if DEVICE == "cuda" else 8
+YEARS = range(2015, 2023)   # priority years of the patents, same as in step 05
 
 # The tokenizer is needed early: its separator token goes into the texts
 tokenizer = AutoTokenizer.from_pretrained("allenai/specter2_base")
@@ -106,6 +117,15 @@ pat = (pat.drop_duplicates(subset=["appln_id"])
          .reset_index(drop=True))
 print(f"  {len(pat)} unique patents after dedup")
 
+# Family priority year (step 03, one application per family); older files
+# without it fall back to the application's own filing year.
+year_col = next((c for c in YEAR_COLS if c in pat.columns), None)
+if year_col is None:
+    raise SystemExit(f"{pat_file} has no year column: run step 03c again.")
+print(f"  Year column: {year_col}")
+pat = pat[pat[year_col].isin(YEARS)].reset_index(drop=True)
+print(f"  {len(pat)} patents from {YEARS[0]}-{YEARS[-1]}")
+
 # Drop patents with no abstract (as before: a title alone is too thin)
 pat = pat[pat[abs_col].notna() & (pat[abs_col] != "")].reset_index(drop=True)
 print(f"  {len(pat)} patents with abstracts")
@@ -124,15 +144,8 @@ for field, lg_col, done_col in [("titles", "appln_title_lg", "title_translated")
 pat_texts = [join_title_text(t, a) for t, a in zip(pat[title_col], pat[abs_col])]
 print(f"  Example: {pat_texts[0][:150]}")
 
-# Family priority year (step 03, one application per family); older files
-# without it fall back to the application's own filing year.
-year_col = next((c for c in ["family_filing_year", "appln_filing_year",
-                             "earliest_filing_year"] if c in pat.columns),
-                None)
-print(f"  Year column: {year_col}")
-
 pat_meta = pat[["appln_id", "docdb_family_id"]].copy()
-pat_meta["year"] = pat[year_col].values if year_col in pat.columns else None
+pat_meta["year"] = pat[year_col].values
 pat_meta.to_csv(os.path.join(EMB_DIR, "patents_meta.csv"), index=False)
 
 del std, pat
@@ -146,9 +159,12 @@ model = AutoAdapterModel.from_pretrained("allenai/specter2_base")
 adapter_name = model.load_adapter("allenai/specter2", source="hf")
 model.set_active_adapters(Stack(adapter_name))
 model.eval()
+model.to(DEVICE)
+print("  Runs on: " + (torch.cuda.get_device_name(0) if DEVICE == "cuda"
+                       else "the processor (slow: days for all patents)"))
 
 sample = tokenizer(["test"], padding=True, truncation=True,
-                   return_tensors="pt", max_length=512)
+                   return_tensors="pt", max_length=512).to(DEVICE)
 with torch.no_grad():
     out = model(**sample)
 EMB_DIM = out.last_hidden_state.shape[-1]
@@ -167,79 +183,70 @@ def fingerprint(texts):
     return f"{len(texts)} {h.hexdigest()}"
 
 
+def finished_rows(mat, chunk=10000):
+    """True for rows with real numbers. A row that is not written, or only partly,
+    has at least 256 zeros; a finished one can have a single 0 by chance."""
+    parts = [mat[i : i + chunk] for i in range(0, len(mat), chunk)]
+    return np.concatenate([((m == 0).sum(axis=1) < 10) & np.isfinite(m).all(axis=1)
+                           for m in parts])
+
+
 def encode_to_disk(texts, output_path, batch_size=BATCH_SIZE):
     n = len(texts)
-    mmap_path = output_path + ".mmap"
+    mmap_path = os.path.join(WORK_DIR, os.path.basename(output_path) + ".mmap")
     fp_path = mmap_path + ".fingerprint"
     fp_now = fingerprint(texts)
 
-    start_idx = 0
+    # Texts of similar length go together, since a batch takes as long as its
+    # longest text. Longest first. Each embedding is saved in the text's own row.
+    length = np.array([len(t) for t in texts])
+    todo = np.argsort(-length, kind="stable")
+
     if os.path.exists(mmap_path):
         saved = open(fp_path).read().strip() if os.path.exists(fp_path) else None
         if saved != fp_now:
             raise SystemExit(
                 f"{mmap_path} is from a run with different texts (or has no "
                 f"fingerprint). Remove it to start this encoding from scratch.")
-        existing = np.memmap(mmap_path, dtype="float32", mode="r",
-                             shape=(n, EMB_DIM))
-        # Vectorized: compute row norms in chunks to find last non-zero row
-        SCAN_CHUNK = 10000
-        for chunk_end in range(n, 0, -SCAN_CHUNK):
-            chunk_start = max(0, chunk_end - SCAN_CHUNK)
-            norms = np.linalg.norm(existing[chunk_start:chunk_end], axis=1)
-            nonzero = np.where(norms > 0)[0]
-            if len(nonzero) > 0:
-                start_idx = chunk_start + nonzero[-1] + 1
-                break
-        del existing
-        print(f"  Resuming from row {start_idx}/{n}")
-        fp = np.memmap(mmap_path, dtype="float32", mode="r+",
-                       shape=(n, EMB_DIM))
+        fp = np.memmap(mmap_path, dtype="float32", mode="r+", shape=(n, EMB_DIM))
+        todo = todo[~finished_rows(fp)[todo]]
+        print(f"  Continues: {n - len(todo):,} of {n:,} are already done")
     else:
-        fp = np.memmap(mmap_path, dtype="float32", mode="w+",
-                       shape=(n, EMB_DIM))
         with open(fp_path, "w") as f:
             f.write(fp_now)
+        fp = np.memmap(mmap_path, dtype="float32", mode="w+", shape=(n, EMB_DIM))
 
-    if start_idx >= n:
-        print("  Already complete, skipping encoding.")
-    else:
-        total_batches = (n + batch_size - 1) // batch_size
-        t0 = time.time()
-        for i in range(start_idx, n, batch_size):
-            batch_num = i // batch_size
-            if batch_num % 100 == 0:
-                elapsed = time.time() - t0
-                rate = max(i - start_idx, 1) / max(elapsed, 1)
-                remaining = (n - i) / max(rate, 0.01)
-                print(f"  Batch {batch_num + 1}/{total_batches} "
-                      f"({rate:.1f} doc/s, ~{remaining / 60:.0f} min left)")
-                gc.collect()
+    t0 = last_print = time.time()
+    chars_left = chars_total = length[todo].sum()
+    for i in range(0, len(todo), batch_size):
+        rows = todo[i : i + batch_size]
+        inputs = tokenizer([texts[j] for j in rows], padding=True, truncation=True,
+                           return_tensors="pt", max_length=512).to(DEVICE)
+        with torch.no_grad():
+            output = model(**inputs)
+        fp[rows] = output.last_hidden_state[:, 0, :].cpu().numpy()
+        chars_left -= length[rows].sum()
 
-            batch = texts[i : i + batch_size]
-            # Replace None/NaN with empty string
-            batch = [str(t) if t and str(t) != "nan" else "" for t in batch]
-            inputs = tokenizer(batch, padding=True, truncation=True,
-                               return_tensors="pt", max_length=512)
-            with torch.no_grad():
-                output = model(**inputs)
-            embeddings = output.last_hidden_state[:, 0, :].numpy()
-            fp[i : i + len(batch)] = embeddings
+        if time.time() - last_print > 60:
             fp.flush()
-            del inputs, output, embeddings
+            last_print = time.time()
+            speed = (chars_total - chars_left) / (last_print - t0)
+            print(f"  {n - len(todo) + i + len(rows):,} of {n:,} done, about "
+                  f"{chars_left / speed / 3600:.1f} hours left", flush=True)
+    fp.flush()
+    print(f"  Encoded {len(todo):,} texts in {(time.time() - t0) / 60:.1f} minutes")
 
-        print(f"  Encoded {n} texts in {time.time() - t0:.1f}s")
-
-    arr = np.array(fp)
+    # Every row must be written, with real numbers
+    ok = finished_rows(fp)
+    if not ok.all():
+        raise SystemExit(f"{(~ok).sum()} embeddings are empty or broken. "
+                         "Run the script again: it redoes only those.")
+    np.save(output_path, fp)
+    print(f"  Saved {output_path}  shape: {fp.shape}")
     del fp
-    np.save(output_path, arr)
-    print(f"  Saved {output_path}  shape: {arr.shape}")
-    if os.path.exists(mmap_path):
-        os.remove(mmap_path)
-    if os.path.exists(fp_path):
-        os.remove(fp_path)
-    del arr
     gc.collect()
+    os.remove(mmap_path)
+    os.remove(fp_path)
 
 # =============================================================================
 # PART 5: Encode

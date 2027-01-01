@@ -49,13 +49,21 @@ wrote. All output is in the data folder.
 | 03a | `03a_ai_patents_find_country.R` | Fills in missing applicant countries, and shares each family between countries and actors (firms, public research) | `ai_patents_with_country.csv`, `ai_patents_country_actor.csv`, `ai_countries_actors.csv` |
 | 03b | `03b_subdomains_fields.R` | Gives each family its domains and fields, in detail and with the same groups as the standards, and shows which patent topics the standards do not cover. Run after steps 03a and 02c. Takes about 4 minutes | `ai_patents_domains_fields.csv`, `patent_topics_vs_standards.csv` |
 | 03c | `03c_ai_patents_translate.R` | Translates non-English titles and abstracts to English (Azure) | `translations/` folder, `ai_patents_translated.parquet` |
-| 04 | `04_embeddings_specter.py` | Turns every standard and patent into a SPECTER2 vector | `embeddings/` folder |
+| 04 | `04_embeddings_specter.py` | Turns every standard, and every patent from 2015-2022, into a SPECTER2 vector | `embeddings/` folder |
 | 05 | `05_similarity.py` | Cosine similarity between patents (2015-2022) and later technical standards (501 of 595), with lags of 1 to 4 years, and a placebo with earlier standards. Takes about 3 minutes | `similarity/` folder |
+| 06 | `06_aggregate_countries.R` | Joins the similarities with countries, actors, domains and fields, and takes the mean per country, actor, year, window and domain. Takes about a minute | `country_level/` folder |
+| 06a | `06a_country_variables.R` | Makes one file with population, GDP, research spending, the Stanford AI Index, the IMF's AI Preparedness Index and SC 42 membership per country and year. Downloads the World Bank and IMF data the first time | `country_variables.csv` |
+| 07a | `07a_have_ai_patents.R` | Model: which countries have AI patents at all? | `models/have_ai_patents.csv` |
+| 07b | `07b_similarity_countries.R` | Model: how similar are each country's patents to later standards? | `models/similarity_countries.csv` |
+| 07c | `07c_governance_economy.R` | Model: do AI bills and AI investment explain the similarity? Multilevel (main) and fixed effects | `models/governance_economy.csv` |
+| 07d | `07d_imf_preparedness.R` | Model: as 07c, but with the IMF's AI Preparedness Index | `models/imf_preparedness.csv` |
+| 07e | `07e_robustness.R` | Runs 07b and 07c again with one thing changed at a time. Takes about 2 minutes | `models/robustness_countries.csv`, `models/robustness_governance_economy.csv` |
+| 08 | `08_validation.R` | Are members of the ISO/IEC committee for AI (SC 42) more similar to the standards? | `models/validation_sc42.csv` |
 
 `03_ai_patents_patstat_wipo.py` is a plain-text copy of the step 03 notebook,
 made for reading. Edit the notebook, not the `.py`.
 
-Step 06 (aggregation to countries) and the models are not written yet.
+The models are a first version.
 
 ---
 
@@ -161,10 +169,12 @@ Step 06 (aggregation to countries) and the models are not written yet.
   are in the main analysis.
 - The free Azure keys allow 2 million characters a month each. The script keeps
   each key below the monthly limit and below the speed limit (about 30,000
-  characters a minute). About 6 million characters were translated in December
-  2026. (1) needs 2.7 million more and (2) 0.9 million, which fits in January 2027
-  with three keys. The script says when the patents in the main analysis are done.
-  Embeddings (step 04) can then run.
+  characters a minute).
+- **All titles and abstracts from 2015-2022 are translated** (27 December 2026).
+  Other years are mostly not (about 10 million characters left). The analysis
+  does not need them.
+- Always run the whole script (Source), not parts of it. Otherwise texts can be
+  sent twice.
 - The 267 translations from the November 2026 run that still fit the new data
   are reused.
 
@@ -174,7 +184,9 @@ Step 06 (aggregation to countries) and the models are not written yet.
   adapter), made for scientific and technical text.
 - **Text: title + [SEP] + abstract**, the format SPECTER2 was trained on.
   Standards get the same format: title + [SEP] + summary (+ scope).
-- Patents without an abstract are left out (mostly before 1970).
+- Only patents from priority years 2015-2022 are embedded (957,662 families),
+  since the analysis uses no other years. All 595 standards are embedded.
+- Patents without an abstract are left out.
 
 ### Codes for the standards (steps 02a and 02b)
 
@@ -200,31 +212,132 @@ Step 06 (aggregation to countries) and the models are not written yet.
 
 - Patents from priority years 2015-2022 are compared with standards published at
   least 1, 2, 3 or 4 years later (the lag).
-- **Main measure: the mean of the 5 most similar standards** (`sim_top5`). Top 1
+- **Main measure: the mean of the 5 most similar standards, after subtracting the
+  patents' mean from the patents and the standards' mean from the standards**
+  (`sim_top5_separate`). In step 06 it is adjusted for patent office. Top 1
   and top 10 are saved too. The value is empty if there are too few standards.
 - Robustness, in the same file: fixed windows (years 1-2 and 3-4 after the patent),
-  without IEEE and ETSI, and a version after subtracting the mean embedding.
+  without IEEE and ETSI.
+- **Three versions of the similarity** are saved:
+
+  | Columns | What it is |
+  |---|---|
+  | `sim_top1_separate`, `sim_top5_separate`, `sim_top10_separate` | Main version. Takes away the general technical language, and depends least on the patent office |
+  | `sim_top1`, `sim_top5`, `sim_top10` | Raw similarity, for robustness |
+  | `sim_top5_centered` | After subtracting one mean for both. Mostly shows distance from Chinese office abstracts, so not suited as the main measure |
+
+  The versions have different scales, so do not compare their sizes directly.
 - **Placebo**, in its own file: patents from 2020-2022 compared with standards 1
   and 2 years before and after them, for all standards and for ITU-T, IEEE and
   ISO/IEC separately.
 - There are more standards after than before, and the 5 best of many are closer than
   the 5 best of few. Forward would be higher than backward even with random data.
-  `sim_top5_equal` and `sim_top1_equal` show what the two sides would be with the
-  same number of standards. Use these in the placebo.
+  `sim_top5_separate_equal` and `sim_top1_separate_equal` show what the two sides would be with the
+  same number of standards. Use these in the placebo (also saved for raw similarity).
 - Only technical standards are used: those with `compare_with_patents` = TRUE in
   `ai_standards_final.csv`. The script stops if the embedded standards are not
   the same as the ones in that file; then step 04 has to be run again.
 - Countries and actors are added at step 06.
 
+### Countries (step 06)
+
+- `country_similarity.parquet` has one row per country, actor (firms, public
+  research, both), year, window and domain (`all` = without domains).
+- For the main analysis, use `sample` = main and `standards` = all technical. The
+  others are robustness checks.
+- A family counts as its share for each country, actor and domain, so `n_families`
+  can have decimals. Cells with few families are kept; check `n_families`.
+- **Main measure, used in the models: `sim_top5_separate_office`**, the country mean
+  adjusted for patent office (decided 28 December 2026).
+  `sim_top5_separate_office_relative` is the mean minus
+  the unweighted mean of the countries with at least 10 families in the same year,
+  window and domain, for descriptives.
+- `sim_top5_separate_office_relative_within` (only for domain `all`) is the relative measure within
+  the domains the country works in. The difference from
+  `sim_top5_separate_office_relative` is what
+  comes from the country's specialisation.
+- For robustness: the same without the adjustment (`sim_top5_separate`), raw
+  similarity (`sim_top5_office`, `sim_top5`), and top 1 and top 10
+  (`sim_top1_separate_office`, `sim_top10_separate_office`).
+- **Why adjust for patent office?** Each office has its own way of writing abstracts,
+  which affects the similarity. Country effects in a model do not solve this: the
+  office style would become part of the country effect. The differences between
+  offices are estimated for each year and lag among applicants from the same country,
+  so they rest on countries that use several offices.
+- `office_CN`, `office_US`, ...: share of the families whose abstract comes from that
+  office. Offices with fewer than 1,000 families are in `office_other`.
+- `country_patents.csv` has the zeros: the 49 countries with at least 50 families in
+  2015-2022, all years and actors.
+- `country_placebo.parquet` compares standards after and before the patents.
+- The standard errors cover the patents only, not that all patents are compared
+  with the same few standards.
+
+### Models (steps 07a-07e) and validation (step 08)
+
+All models are run separately for firms and public research. The scripts do not
+depend on each other, only on 06 and 06a. They need the R package
+`lme4` and `modelsummary`, and 07c also `fixest`.
+
+**07a: which countries have AI patents at all?**
+
+- All countries and territories in the World Bank's list with data on population and
+  GDP (199 of 217). Taiwan is not in that list.
+
+**07b: how similar are the patents to later standards?**
+
+- One row in the data is a country, actor, year and domain. The model compares
+  countries with the same year and domain, and the same mix of application fields.
+- The result is the difference from the average country, with similarity times 100.
+  Countries with few patents are pulled towards the average.
+- At the end, one model with both groups shows whether public research is more or less
+  similar than firms.
+
+**07c: what explains the similarity?**
+
+- One variable for governance (the number of AI bills passed) and one for economic
+  strength (private investment in AI), both from the year before the
+  patents. Population and GDP per capita are controls.
+- The fixed effects models (`fixest`) have standard errors clustered by country, and
+  weights that let rows with many patents count more, but only up to a point.
+- Bills and investment come from the Stanford AI Index (`stanford_hai.csv`), which
+  starts in 2017. So the model covers patents from 2018-2022 in 42 countries.
+- `country_variables.csv` also has the other original Stanford variables, described in
+  `stanford_hai_vars.csv`. Only AI strategy and AI mentions in
+  parliament are used, in 07e.
+
+**07d: the IMF's AI Preparedness Index**
+
+- The index goes from 0 to 1, and is the sum of four parts (`imf_aipi.csv`). It is only
+  for 2023, after the patents, so it can only compare countries.
+- The IMF file in the earlier project had only one of the parts (innovation and
+  economic integration), under the name of the full index. 07d runs both.
+
+**07e: robustness**
+
+- Each version is one line in a table at the top of the script. The last two have AI
+  strategy and AI mentions in parliament instead of AI bills.
+- Each lag has its own model, because the lags have the same patents and mostly the
+  same standards.
+
+**08: validation with the ISO/IEC committee for AI (SC 42)**
+
+- Compares countries that were full members or observers in 2022 with countries that
+  were neither. The members are in `sc42_members_2022.csv`, taken from the ISO data in
+  the earlier project.
+- Members do not have more similar patents, so this test does not support the measure.
+  But nearly all large AI countries are members, so the comparison group is small.
+
+The first version, with everything in one script and firms and public research
+together, is in `code/old/07_models.R`, with its results in `models/old/`.
+
 ---
 
 ## What is left
 
-1. **Translation (03c)**: run again from 1 January 2027, when the limit of the
-   Azure keys starts again. The patents in the main analysis need about an hour.
-2. **Embeddings (04)**: needs the translations, and a GPU.
-3. **Similarity (05)**: written and tested on made-up embeddings. Run after 04.
-4. **Aggregation (06)** and the models: not written yet.
+1. **Translation (03c)**: done for 2015-2022. The other years are optional.
+2. **Embeddings (04)** and **similarity (05)**: done (28 December 2026).
+3. **Aggregation (06)**: done (28 December 2026). **The models (07)**: a first version is done. Later: the same in
+   `brms`, and more explanatory variables.
 
 The plans have the details and the open decisions.
 
@@ -233,17 +346,22 @@ The plans have the details and the open decisions.
 ## Practical notes
 
 - **R**: version 4.6.2. Packages: dplyr, readr, here, httr2, arrow,
-  data.table, stringr.
+  data.table, stringr, purrr, jsonlite, lme4, fixest, modelsummary.
 - **Python**: version 3.15.
-  Packages: pandas, numpy, pyarrow, torch, transformers, adapters. Torch runs
-  on the CPU only on Sol's PC, so step 04 is slow there (days for 2 million
-  patents).
+  Packages: pandas, numpy, pyarrow, torch, transformers, adapters.
+- **Step 04 on the graphics card**: Sol's PC has a separate Python for this, in
+  `C:\Users\solsh\envs\ai-standards-gpu`, with PyTorch 2.14.1 for CUDA 12.6. Run
+  step 04 with that one (about 5 hours). With the normal Python it uses the
+  processor and takes days. The results are the same.
+- Step 04 can be stopped and started again. The unfinished file is in
+  `data/embeddings_unfinished/` in the project folder.
 - **Open the `AI-Standards` folder** in Positron or RStudio, not the folder
   above it. Otherwise the scripts look for the data in the wrong place.
 - **Claude key**: goes in `.Renviron` as `ANTHROPIC_API_KEY=` followed by the
   key; restart R afterwards. Only needed to code standards again. `.Renviron` is not on GitHub; never share it.
 - **Azure keys** go in `.Renviron` as `AZURE_TRANSLATE_KEY`, `_KEY2`, `_KEY3`,
-  `_KEY4`, with regions in `AZURE_TRANSLATE_REGION`, `_REGION2`, ... Keep the
+  `_KEY4`, `_KEY5`, `_KEY6`, with regions in `AZURE_TRANSLATE_REGION`, `_REGION2`, ...
+  A key without a region uses norwayeast. Keep the
   keys in the same order, because the translation files record keys by number.
 - **Old files are kept**, with their date in the name, for example
   `ai_patents_with_country_2026-11-23.csv`. The November translation
